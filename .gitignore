@@ -1,0 +1,16 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+.impeccable/
+*.db
+*.db-shm
+*.db-wal
+*.key
+coverage.out
+dist/
+node_modules/
+web/node_modules/
+web/*.tsbuildinfo
+web/node_modules/.tmp/
+/seigo

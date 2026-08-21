@@ -1,0 +1,14 @@
+.git
+.github
+.impeccable
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+coverage.out
+node_modules
+web/node_modules
+internal/webui/dist
+/seigo

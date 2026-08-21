@@ -1,0 +1,220 @@
+package sync_test
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nuxencs/seigo/internal/connections"
+	"github.com/nuxencs/seigo/internal/inventory"
+	"github.com/nuxencs/seigo/internal/people"
+	"github.com/nuxencs/seigo/internal/providers"
+	"github.com/nuxencs/seigo/internal/secrets"
+	"github.com/nuxencs/seigo/internal/storage"
+	syncdomain "github.com/nuxencs/seigo/internal/sync"
+)
+
+type syncFixtureAdapter struct {
+	writes atomic.Int32
+	mu     sync.Mutex
+	states map[string]providers.Playback
+	active map[string]bool
+}
+
+func (adapter *syncFixtureAdapter) Inspect(_ context.Context, endpoint providers.Endpoint) (providers.ServerInfo, error) {
+	return providers.ServerInfo{ID: strings.TrimPrefix(endpoint.BaseURL, "http://"), Name: strings.TrimPrefix(endpoint.BaseURL, "http://"), Version: "1"}, nil
+}
+
+func (adapter *syncFixtureAdapter) DiscoverAccounts(context.Context, providers.Endpoint, providers.ServerInfo) ([]providers.RemoteAccount, error) {
+	return []providers.RemoteAccount{{RemoteID: "alex", Name: "Alex", CredentialState: providers.CredentialConnection}}, nil
+}
+
+func (adapter *syncFixtureAdapter) DiscoverLibraries(context.Context, providers.Endpoint) ([]providers.Library, error) {
+	return []providers.Library{{RemoteID: "movies", Name: "Movies", CollectionType: "movies", Supported: true}}, nil
+}
+
+func (adapter *syncFixtureAdapter) ReadInventory(_ context.Context, request providers.InventoryRequest) ([]providers.InventoryItem, error) {
+	adapter.mu.Lock()
+	playback := adapter.states[request.Endpoint.BaseURL]
+	adapter.mu.Unlock()
+	return []providers.InventoryItem{{
+		RemoteID: "arrival", Type: providers.MediaMovie, Title: "Arrival", Year: 2016,
+		DirectIDs: []providers.ProviderID{{Namespace: "tmdb", Value: "329865"}},
+		Playback:  playback,
+	}}, nil
+}
+
+func (adapter *syncFixtureAdapter) WritePlaybackState(_ context.Context, request providers.StateWriteRequest) error {
+	adapter.writes.Add(1)
+	adapter.mu.Lock()
+	adapter.states[request.Endpoint.BaseURL] = request.Playback
+	adapter.mu.Unlock()
+	return nil
+}
+
+func (adapter *syncFixtureAdapter) ActiveItemIDs(_ context.Context, request providers.ActiveSessionRequest) (map[string]bool, error) {
+	adapter.mu.Lock()
+	defer adapter.mu.Unlock()
+	if adapter.active[request.Endpoint.BaseURL] {
+		return map[string]bool{"arrival": true}, nil
+	}
+	return map[string]bool{}, nil
+}
+
+func (adapter *syncFixtureAdapter) setState(endpoint string, playback providers.Playback) {
+	adapter.mu.Lock()
+	adapter.states[endpoint] = playback
+	adapter.mu.Unlock()
+}
+
+func TestProviderKindsShareSyncScenario(t *testing.T) {
+	for _, kind := range []providers.Kind{providers.Plex, providers.Jellyfin, providers.Emby} {
+		kind := kind
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			testProviderSyncScenario(t, kind)
+		})
+	}
+}
+
+func testProviderSyncScenario(t *testing.T, kind providers.Kind) {
+	t.Helper()
+	ctx := context.Background()
+	store, err := storage.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "seigo.db"))
+	if err != nil {
+		t.Fatalf("storage.Open() error = %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	secretManager, err := secrets.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatalf("secrets.LoadOrCreate() error = %v", err)
+	}
+	adapter := &syncFixtureAdapter{
+		states: map[string]providers.Playback{
+			"http://baseline.test":    {Status: providers.PlaybackWatched, DurationMS: 6_960_000},
+			"http://destination.test": {Status: providers.PlaybackUnwatched, DurationMS: 6_960_000},
+		},
+		active: map[string]bool{},
+	}
+	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{kind: adapter})
+	connectionService := connections.NewService(store, registry, secretManager)
+	peopleService := people.NewService(store)
+	inventoryService := inventory.NewService(store, connectionService, peopleService, registry)
+	syncService := syncdomain.NewService(store, inventoryService, connectionService, peopleService, registry)
+
+	baseline, err := connectionService.Create(ctx, connections.CreateInput{Kind: kind, Name: "Baseline", BaseURL: "http://baseline.test", Token: "token"})
+	if err != nil {
+		t.Fatalf("Create(baseline) error = %v", err)
+	}
+	destination, err := connectionService.Create(ctx, connections.CreateInput{Kind: kind, Name: "Destination", BaseURL: "http://destination.test", Token: "token"})
+	if err != nil {
+		t.Fatalf("Create(destination) error = %v", err)
+	}
+	person, err := peopleService.Create(ctx, "Alex")
+	if err != nil {
+		t.Fatalf("Create(Person) error = %v", err)
+	}
+	if _, err := peopleService.MapAccount(ctx, person.ID, baseline.Accounts[0].ID); err != nil {
+		t.Fatalf("MapAccount(baseline) error = %v", err)
+	}
+	if _, err := peopleService.MapAccount(ctx, person.ID, destination.Accounts[0].ID); err != nil {
+		t.Fatalf("MapAccount(destination) error = %v", err)
+	}
+	if _, err := inventoryService.Scan(ctx); err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	plan, err := syncService.Preview(ctx, person.ID, baseline.Accounts[0].ID)
+	if err != nil {
+		t.Fatalf("Preview() error = %v", err)
+	}
+	if len(plan.Mutations) != 1 || plan.Mutations[0].To.Status != providers.PlaybackWatched {
+		t.Fatalf("Preview() = %#v", plan)
+	}
+	first, err := syncService.Apply(ctx, plan.ID)
+	if err != nil || first.Status != syncdomain.PlanApplied {
+		t.Fatalf("Apply() = %#v, %v", first, err)
+	}
+	second, err := syncService.Apply(ctx, plan.ID)
+	if err != nil || second.Status != syncdomain.PlanApplied {
+		t.Fatalf("Apply(repeat) = %#v, %v", second, err)
+	}
+	if adapter.writes.Load() != 1 {
+		t.Fatalf("provider writes = %d, want 1", adapter.writes.Load())
+	}
+	view, err := syncService.View(ctx)
+	if err != nil || len(view.Observations) != 3 {
+		t.Fatalf("View() observations = %#v, %v", view.Observations, err)
+	}
+
+	report, err := syncService.Reconcile(ctx)
+	if err != nil || report.Writes != 0 || adapter.writes.Load() != 1 {
+		t.Fatalf("Reconcile(echo) = %#v, writes %d, %v", report, adapter.writes.Load(), err)
+	}
+
+	actionAt := time.Now().UTC().Add(-10 * time.Minute)
+	adapter.setState("http://destination.test", providers.Playback{
+		Status: providers.PlaybackInProgress, PositionMS: 900_000, DurationMS: 6_960_000, LastPlayedAt: actionAt,
+	})
+	report, err = syncService.Reconcile(ctx)
+	if err != nil || report.Writes != 1 || adapter.writes.Load() != 2 {
+		t.Fatalf("Reconcile(resume) = %#v, writes %d, %v", report, adapter.writes.Load(), err)
+	}
+
+	adapter.setState("http://destination.test", providers.Playback{
+		Status: providers.PlaybackWatched, DurationMS: 6_960_000, LastPlayedAt: actionAt.Add(time.Minute),
+	})
+	report, err = syncService.Reconcile(ctx)
+	if err != nil || report.Writes != 1 || adapter.writes.Load() != 3 {
+		debugView, _ := syncService.View(ctx)
+		t.Fatalf("Reconcile(rewatch) = %#v, writes %d, %v, observations %#v", report, adapter.writes.Load(), err, debugView.Observations)
+	}
+
+	adapter.setState("http://destination.test", providers.Playback{Status: providers.PlaybackUnwatched, DurationMS: 6_960_000})
+	report, err = syncService.Reconcile(ctx)
+	if err != nil || report.Writes != 1 || adapter.writes.Load() != 4 {
+		debugView, _ := syncService.View(ctx)
+		t.Fatalf("Reconcile(unwatch) = %#v, writes %d, %v, observations %#v", report, adapter.writes.Load(), err, debugView.Observations)
+	}
+
+	adapter.setState("http://destination.test", providers.Playback{
+		Status: providers.PlaybackWatched, DurationMS: 6_960_000, LastPlayedAt: time.Now().UTC().Add(time.Minute),
+	})
+	adapter.mu.Lock()
+	adapter.active["http://baseline.test"] = true
+	adapter.mu.Unlock()
+	report, err = syncService.Reconcile(ctx)
+	if err != nil || report.Active != 1 || report.Writes != 0 || adapter.writes.Load() != 4 {
+		t.Fatalf("Reconcile(active) = %#v, writes %d, %v", report, adapter.writes.Load(), err)
+	}
+	adapter.mu.Lock()
+	adapter.active["http://baseline.test"] = false
+	adapter.mu.Unlock()
+	report, err = syncService.Reconcile(ctx)
+	if err != nil || report.Writes != 1 || adapter.writes.Load() != 5 {
+		t.Fatalf("Reconcile(after active) = %#v, writes %d, %v", report, adapter.writes.Load(), err)
+	}
+
+	conflictAt := time.Now().UTC().Add(2 * time.Minute)
+	adapter.setState("http://baseline.test", providers.Playback{
+		Status: providers.PlaybackInProgress, PositionMS: 300_000, DurationMS: 6_960_000, LastPlayedAt: conflictAt,
+	})
+	adapter.setState("http://destination.test", providers.Playback{
+		Status: providers.PlaybackUnwatched, DurationMS: 6_960_000, LastPlayedAt: conflictAt,
+	})
+	report, err = syncService.Reconcile(ctx)
+	if err != nil || report.Conflicts != 1 || report.Writes != 0 || adapter.writes.Load() != 5 {
+		t.Fatalf("Reconcile(conflict) = %#v, writes %d, %v", report, adapter.writes.Load(), err)
+	}
+	conflictView, err := syncService.View(ctx)
+	if err != nil || len(conflictView.Conflicts) != 1 {
+		t.Fatalf("View(conflict) = %#v, %v", conflictView.Conflicts, err)
+	}
+	report, err = syncService.ResolveConflict(ctx, conflictView.Conflicts[0].ID, conflictView.Conflicts[0].Left.ID)
+	if err != nil || report.Writes != 1 || adapter.writes.Load() != 6 {
+		t.Fatalf("ResolveConflict() = %#v, writes %d, %v", report, adapter.writes.Load(), err)
+	}
+}

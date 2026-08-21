@@ -1,0 +1,304 @@
+package connections
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/nuxencs/seigo/internal/id"
+	"github.com/nuxencs/seigo/internal/providers"
+	"github.com/nuxencs/seigo/internal/secrets"
+)
+
+var (
+	ErrNotFound                     = errors.New("connection not found")
+	ErrCredentialMissing            = errors.New("remote account credential is not ready")
+	ErrCredentialProvisioning       = errors.New("remote account does not support credential provisioning")
+	ErrCredentialAlreadyProvisioned = errors.New("remote account credential is already ready")
+)
+
+type Connection struct {
+	ID             string                 `json:"id"`
+	Kind           providers.Kind         `json:"kind"`
+	Name           string                 `json:"name"`
+	BaseURL        string                 `json:"base_url"`
+	ServerID       string                 `json:"server_id"`
+	ServerName     string                 `json:"server_name"`
+	ServerVersion  string                 `json:"server_version"`
+	Status         string                 `json:"status"`
+	LastCheckedAt  time.Time              `json:"last_checked_at"`
+	CreatedAt      time.Time              `json:"created_at"`
+	UpdatedAt      time.Time              `json:"updated_at"`
+	EncryptedToken []byte                 `json:"-"`
+	Accounts       []RemoteAccount        `json:"accounts"`
+	Libraries      []Library              `json:"libraries"`
+	Capabilities   providers.Capabilities `json:"capabilities"`
+}
+
+type RemoteAccount struct {
+	ID              string                    `json:"id"`
+	ConnectionID    string                    `json:"connection_id"`
+	ConnectionName  string                    `json:"connection_name,omitempty"`
+	ProviderKind    providers.Kind            `json:"provider_kind,omitempty"`
+	RemoteID        string                    `json:"remote_id"`
+	Name            string                    `json:"name"`
+	IsAdministrator bool                      `json:"is_administrator"`
+	IsDisabled      bool                      `json:"is_disabled"`
+	CredentialState providers.CredentialState `json:"credential_state"`
+	EncryptedToken  []byte                    `json:"-"`
+	LastSeenAt      time.Time                 `json:"last_seen_at"`
+}
+
+type Library struct {
+	ID             string `json:"id"`
+	ConnectionID   string `json:"connection_id"`
+	RemoteID       string `json:"remote_id"`
+	Name           string `json:"name"`
+	CollectionType string `json:"collection_type"`
+	Supported      bool   `json:"supported"`
+	Enabled        bool   `json:"enabled"`
+}
+
+type CreateInput struct {
+	Kind    providers.Kind
+	Name    string
+	BaseURL string
+	Token   string
+}
+
+type Repository interface {
+	SaveConnectionSnapshot(context.Context, Connection) error
+	Connection(context.Context, string) (Connection, error)
+	ListConnections(context.Context) ([]Connection, error)
+	DeleteConnection(context.Context, string) error
+	RemoteAccount(context.Context, string) (RemoteAccount, error)
+	UpdateRemoteAccountCredential(context.Context, string, providers.CredentialState, []byte) error
+}
+
+type Service struct {
+	repository Repository
+	providers  *providers.Registry
+	secrets    *secrets.Manager
+	now        func() time.Time
+}
+
+func NewService(repository Repository, registry *providers.Registry, secretManager *secrets.Manager) *Service {
+	return &Service{repository: repository, providers: registry, secrets: secretManager, now: time.Now}
+}
+
+func (service *Service) Create(ctx context.Context, input CreateInput) (Connection, error) {
+	name := strings.TrimSpace(input.Name)
+	if len([]rune(name)) < 2 || len([]rune(name)) > 80 {
+		return Connection{}, errors.New("connection name must contain between 2 and 80 characters")
+	}
+	baseURL, err := providers.NormalizeBaseURL(input.BaseURL)
+	if err != nil {
+		return Connection{}, err
+	}
+	token := strings.TrimSpace(input.Token)
+	if token == "" {
+		return Connection{}, errors.New("access token is required")
+	}
+	if len(token) > 4096 {
+		return Connection{}, errors.New("access token is too long")
+	}
+	connectionID, err := id.New()
+	if err != nil {
+		return Connection{}, fmt.Errorf("generate connection ID: %w", err)
+	}
+
+	return service.buildSnapshot(ctx, Connection{
+		ID:        connectionID,
+		Kind:      input.Kind,
+		Name:      name,
+		BaseURL:   baseURL,
+		CreatedAt: service.now().UTC(),
+	}, token)
+}
+
+func (service *Service) Refresh(ctx context.Context, connectionID string) (Connection, error) {
+	connection, err := service.repository.Connection(ctx, connectionID)
+	if err != nil {
+		return Connection{}, err
+	}
+	token, err := service.secrets.Open(connection.EncryptedToken, connectionPurpose(connection.ID))
+	if err != nil {
+		return Connection{}, fmt.Errorf("open connection credential: %w", err)
+	}
+	return service.buildSnapshot(ctx, connection, token)
+}
+
+func (service *Service) List(ctx context.Context) ([]Connection, error) {
+	items, err := service.repository.ListConnections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for index := range items {
+		items[index].Capabilities, _ = providers.CapabilitiesFor(items[index].Kind)
+	}
+	return items, nil
+}
+
+func (service *Service) Delete(ctx context.Context, connectionID string) error {
+	return service.repository.DeleteConnection(ctx, connectionID)
+}
+
+func (service *Service) ProvisionAccountCredential(ctx context.Context, accountID, pin string) (RemoteAccount, error) {
+	account, err := service.repository.RemoteAccount(ctx, accountID)
+	if err != nil {
+		return RemoteAccount{}, err
+	}
+	if account.CredentialState != providers.CredentialRequiresPIN {
+		return RemoteAccount{}, ErrCredentialAlreadyProvisioned
+	}
+	connection, err := service.repository.Connection(ctx, account.ConnectionID)
+	if err != nil {
+		return RemoteAccount{}, err
+	}
+	provisioner, err := service.providers.AccountCredentialProvisioner(connection.Kind)
+	if err != nil {
+		return RemoteAccount{}, ErrCredentialProvisioning
+	}
+	adminToken, err := service.secrets.Open(connection.EncryptedToken, connectionPurpose(connection.ID))
+	if err != nil {
+		return RemoteAccount{}, fmt.Errorf("open connection credential: %w", err)
+	}
+	accountToken, err := provisioner.ProvisionAccountCredential(ctx, providers.AccountCredentialRequest{
+		Endpoint: providers.Endpoint{BaseURL: connection.BaseURL, Token: adminToken}, ServerID: connection.ServerID,
+		AccountRemoteID: account.RemoteID, PIN: pin,
+	})
+	if err != nil {
+		return RemoteAccount{}, err
+	}
+	encrypted, err := service.secrets.Seal(accountToken, accountPurpose(account.ID))
+	if err != nil {
+		return RemoteAccount{}, fmt.Errorf("seal account credential: %w", err)
+	}
+	if err := service.repository.UpdateRemoteAccountCredential(ctx, account.ID, providers.CredentialAccount, encrypted); err != nil {
+		return RemoteAccount{}, fmt.Errorf("save account credential: %w", err)
+	}
+	account.CredentialState = providers.CredentialAccount
+	account.EncryptedToken = encrypted
+	return account, nil
+}
+
+func (service *Service) InventoryAccess(ctx context.Context, accountID string) (Connection, RemoteAccount, providers.Endpoint, error) {
+	account, err := service.repository.RemoteAccount(ctx, accountID)
+	if err != nil {
+		return Connection{}, RemoteAccount{}, providers.Endpoint{}, err
+	}
+	connection, err := service.repository.Connection(ctx, account.ConnectionID)
+	if err != nil {
+		return Connection{}, RemoteAccount{}, providers.Endpoint{}, err
+	}
+	var encrypted []byte
+	var purpose string
+	switch account.CredentialState {
+	case providers.CredentialAccount:
+		encrypted = account.EncryptedToken
+		purpose = accountPurpose(account.ID)
+	case providers.CredentialConnection:
+		encrypted = connection.EncryptedToken
+		purpose = connectionPurpose(connection.ID)
+	default:
+		return Connection{}, RemoteAccount{}, providers.Endpoint{}, ErrCredentialMissing
+	}
+	if len(encrypted) == 0 {
+		return Connection{}, RemoteAccount{}, providers.Endpoint{}, ErrCredentialMissing
+	}
+	token, err := service.secrets.Open(encrypted, purpose)
+	if err != nil {
+		return Connection{}, RemoteAccount{}, providers.Endpoint{}, fmt.Errorf("open inventory credential: %w", err)
+	}
+	return connection, account, providers.Endpoint{BaseURL: connection.BaseURL, Token: token}, nil
+}
+
+func (service *Service) buildSnapshot(ctx context.Context, connection Connection, token string) (Connection, error) {
+	adapter, err := service.providers.Adapter(connection.Kind)
+	if err != nil {
+		return Connection{}, err
+	}
+	endpoint := providers.Endpoint{BaseURL: connection.BaseURL, Token: token}
+	server, err := adapter.Inspect(ctx, endpoint)
+	if err != nil {
+		return Connection{}, fmt.Errorf("test %s connection: %w", connection.Kind, err)
+	}
+	if server.ID == "" || server.Name == "" {
+		return Connection{}, errors.New("provider returned an incomplete server identity")
+	}
+	accounts, err := adapter.DiscoverAccounts(ctx, endpoint, server)
+	if err != nil {
+		return Connection{}, fmt.Errorf("discover %s accounts: %w", connection.Kind, err)
+	}
+	libraries, err := adapter.DiscoverLibraries(ctx, endpoint)
+	if err != nil {
+		return Connection{}, fmt.Errorf("discover %s libraries: %w", connection.Kind, err)
+	}
+
+	now := service.now().UTC()
+	connection.ServerID = server.ID
+	connection.ServerName = server.Name
+	connection.ServerVersion = server.Version
+	connection.Status = "available"
+	connection.LastCheckedAt = now
+	connection.UpdatedAt = now
+	connection.Capabilities, _ = providers.CapabilitiesFor(connection.Kind)
+	if connection.CreatedAt.IsZero() {
+		connection.CreatedAt = now
+	}
+	if len(connection.EncryptedToken) == 0 {
+		connection.EncryptedToken, err = service.secrets.Seal(token, connectionPurpose(connection.ID))
+		if err != nil {
+			return Connection{}, fmt.Errorf("seal connection credential: %w", err)
+		}
+	}
+
+	connection.Accounts = make([]RemoteAccount, 0, len(accounts))
+	for _, account := range accounts {
+		remoteAccount := RemoteAccount{
+			ID:              id.Derive("remote-account", connection.ID, account.RemoteID),
+			ConnectionID:    connection.ID,
+			RemoteID:        account.RemoteID,
+			Name:            account.Name,
+			IsAdministrator: account.IsAdministrator,
+			IsDisabled:      account.IsDisabled,
+			CredentialState: account.CredentialState,
+			LastSeenAt:      now,
+		}
+		if account.Token != "" {
+			remoteAccount.EncryptedToken, err = service.secrets.Seal(account.Token, accountPurpose(remoteAccount.ID))
+			if err != nil {
+				return Connection{}, fmt.Errorf("seal account credential: %w", err)
+			}
+		}
+		connection.Accounts = append(connection.Accounts, remoteAccount)
+	}
+
+	connection.Libraries = make([]Library, 0, len(libraries))
+	for _, library := range libraries {
+		connection.Libraries = append(connection.Libraries, Library{
+			ID:             id.Derive("library", connection.ID, library.RemoteID),
+			ConnectionID:   connection.ID,
+			RemoteID:       library.RemoteID,
+			Name:           library.Name,
+			CollectionType: library.CollectionType,
+			Supported:      library.Supported,
+			Enabled:        library.Supported,
+		})
+	}
+
+	if err := service.repository.SaveConnectionSnapshot(ctx, connection); err != nil {
+		return Connection{}, fmt.Errorf("save connection: %w", err)
+	}
+	return connection, nil
+}
+
+func connectionPurpose(connectionID string) string {
+	return "connection:" + connectionID
+}
+
+func accountPurpose(accountID string) string {
+	return "remote-account:" + accountID
+}

@@ -1,0 +1,265 @@
+package sync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/nuxencs/seigo/internal/id"
+	"github.com/nuxencs/seigo/internal/inventory"
+	"github.com/nuxencs/seigo/internal/providers"
+)
+
+const (
+	clockSkewWindow = 2 * time.Minute
+	echoWindow      = 10 * time.Minute
+)
+
+var ErrConflictNotFound = errors.New("playback conflict not found")
+
+func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) {
+	previous, err := service.repository.LatestObservedBySource(ctx)
+	if err != nil {
+		return ReconcileReport{}, err
+	}
+	view, err := service.inventory.Scan(ctx)
+	if err != nil {
+		return ReconcileReport{}, err
+	}
+	peopleList, err := service.people.List(ctx)
+	if err != nil {
+		return ReconcileReport{}, err
+	}
+	initialized := make(map[string]bool, len(peopleList))
+	for _, person := range peopleList {
+		initialized[person.ID] = person.InitializedAt != nil
+	}
+	now := service.now().UTC()
+	report := ReconcileReport{}
+	affected := make(map[string]inventory.SourceItem)
+	for _, item := range view.Items {
+		if !initialized[item.PersonID] || item.CanonicalID == "" ||
+			(item.MatchStatus != inventory.MatchAutomatic && item.MatchStatus != inventory.MatchManual) {
+			continue
+		}
+		prior, hasPrior := previous[item.ID]
+		changed := hasPrior && !playbackEqual(prior.Playback, item.Playback)
+		explicit := changed
+		provenance := "inventory reconciliation"
+		if changed && !prior.ExplicitAction {
+			echoSince := now.Add(-echoWindow)
+			if hasPrior && prior.ObservedAt.After(echoSince) {
+				echoSince = prior.ObservedAt
+			}
+			echo, echoErr := service.repository.RecentOutboundMatch(ctx, item.ID, item.Playback, echoSince)
+			if echoErr != nil {
+				return report, echoErr
+			}
+			if echo {
+				explicit = false
+				provenance = "confirmed outbound echo"
+			}
+		}
+		actionAt := now
+		quality := "observed"
+		if explicit && !item.Playback.LastPlayedAt.IsZero() {
+			actionAt = item.Playback.LastPlayedAt
+			quality = "provider"
+		}
+		fingerprint := id.Derive("playback-observation", item.ID, string(item.Playback.Status),
+			strconv.FormatInt(item.Playback.PositionMS, 10), strconv.FormatInt(item.Playback.DurationMS, 10),
+			strconv.FormatInt(item.Playback.LastPlayedAt.Unix(), 10))
+		if changed {
+			fingerprint = id.Derive("playback-transition", prior.ID, fingerprint)
+		}
+		observation := Observation{
+			ID: id.Derive("observation", fingerprint), PersonID: item.PersonID, CanonicalID: item.CanonicalID,
+			SourceItemID: item.ID, RemoteAccountID: item.RemoteAccountID, ProviderKind: item.ProviderKind,
+			EventKind: "observed", Playback: item.Playback, ObservedAt: now, ActionAt: actionAt,
+			TimeQuality: quality, ExplicitAction: explicit, Provenance: provenance, Fingerprint: fingerprint,
+		}
+		inserted, err := service.repository.RecordObservation(ctx, observation)
+		if err != nil {
+			return report, err
+		}
+		if inserted {
+			report.Observed++
+		}
+		affected[item.PersonID+"\x00"+item.CanonicalID] = item
+	}
+
+	for _, item := range affected {
+		open, err := service.repository.OpenConflictForCanonical(ctx, item.PersonID, item.CanonicalID)
+		if err != nil {
+			return report, err
+		}
+		if open {
+			report.Conflicts++
+			continue
+		}
+		observations, err := service.repository.LatestExplicitObservations(ctx, item.PersonID, item.CanonicalID, 12)
+		if err != nil {
+			return report, err
+		}
+		latestByAccount := make([]Observation, 0, 2)
+		seenAccounts := make(map[string]bool)
+		for _, observation := range observations {
+			if seenAccounts[observation.RemoteAccountID] {
+				continue
+			}
+			seenAccounts[observation.RemoteAccountID] = true
+			latestByAccount = append(latestByAccount, observation)
+			if len(latestByAccount) == 2 {
+				break
+			}
+		}
+		if len(latestByAccount) == 0 {
+			continue
+		}
+		winner := latestByAccount[0]
+		if len(latestByAccount) > 1 && playbackCompetes(winner.Playback, latestByAccount[1].Playback) &&
+			absoluteDuration(winner.ActionAt.Sub(latestByAccount[1].ActionAt)) <= clockSkewWindow {
+			left, right := latestByAccount[0], latestByAccount[1]
+			if left.ID > right.ID {
+				left, right = right, left
+			}
+			conflict := Conflict{
+				ID:       id.Derive("playback-conflict", item.PersonID, item.CanonicalID, left.ID, right.ID),
+				PersonID: item.PersonID, CanonicalID: item.CanonicalID, Left: left, Right: right,
+				Reason: "Contradictory actions fall within the clock-skew window", Status: "open", CreatedAt: now,
+			}
+			if err := service.repository.CreatePlaybackConflict(ctx, conflict); err != nil {
+				return report, err
+			}
+			report.Conflicts++
+			continue
+		}
+		if err := service.repository.SavePlaybackProjection(ctx, winner, now); err != nil {
+			return report, err
+		}
+		partial, err := service.propagate(ctx, winner, view.Items)
+		if err != nil {
+			return report, err
+		}
+		report.Writes += partial.Writes
+		report.Active += partial.Active
+		report.Failed += partial.Failed
+	}
+	return report, nil
+}
+
+func (service *Service) ResolveConflict(ctx context.Context, conflictID, observationID string) (ReconcileReport, error) {
+	conflict, err := service.repository.PlaybackConflict(ctx, conflictID)
+	if err != nil {
+		return ReconcileReport{}, err
+	}
+	selected := conflict.Left
+	if observationID == conflict.Right.ID {
+		selected = conflict.Right
+	} else if observationID != conflict.Left.ID {
+		return ReconcileReport{}, errors.New("selected observation is not part of this conflict")
+	}
+	now := service.now().UTC()
+	if err := service.repository.ResolvePlaybackConflict(ctx, conflict.ID, selected.ID, now); err != nil {
+		return ReconcileReport{}, err
+	}
+	if err := service.repository.SavePlaybackProjection(ctx, selected, now); err != nil {
+		return ReconcileReport{}, err
+	}
+	view, err := service.inventory.View(ctx)
+	if err != nil {
+		return ReconcileReport{}, err
+	}
+	return service.propagate(ctx, selected, view.Items)
+}
+
+func (service *Service) propagate(ctx context.Context, winner Observation, items []inventory.SourceItem) (ReconcileReport, error) {
+	report := ReconcileReport{}
+	activeByAccount := make(map[string]map[string]bool)
+	for _, destination := range items {
+		if destination.PersonID != winner.PersonID || destination.CanonicalID != winner.CanonicalID ||
+			destination.RemoteAccountID == winner.RemoteAccountID ||
+			(destination.MatchStatus != inventory.MatchAutomatic && destination.MatchStatus != inventory.MatchManual) ||
+			playbackEqual(destination.Playback, winner.Playback) {
+			continue
+		}
+		key := id.Derive("propagation", winner.ID, destination.ID)
+		state, err := service.repository.PropagationState(ctx, key)
+		if err != nil {
+			return report, err
+		}
+		if state == "succeeded" {
+			continue
+		}
+		connection, account, endpoint, err := service.connections.InventoryAccess(ctx, destination.RemoteAccountID)
+		if err != nil {
+			return report, err
+		}
+		active, cached := activeByAccount[destination.RemoteAccountID]
+		if !cached {
+			reader, readerErr := service.providers.ActiveSessionReader(connection.Kind)
+			if readerErr != nil {
+				return report, readerErr
+			}
+			active, err = reader.ActiveItemIDs(ctx, providers.ActiveSessionRequest{Endpoint: endpoint, AccountRemoteID: account.RemoteID, AccountName: account.Name})
+			if err != nil {
+				return report, fmt.Errorf("read active %s sessions: %w", connection.Kind, err)
+			}
+			activeByAccount[destination.RemoteAccountID] = active
+		}
+		now := service.now().UTC()
+		if active[destination.RemoteID] {
+			if err := service.repository.SavePropagation(ctx, key, winner, destination, "active", "Destination item is in an active session", now, nil); err != nil {
+				return report, err
+			}
+			report.Active++
+			continue
+		}
+		writer, err := service.providers.StateWriter(connection.Kind)
+		if err == nil {
+			err = writer.WritePlaybackState(ctx, providers.StateWriteRequest{
+				Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: destination.RemoteID,
+				PreviousStatus: destination.Playback.Status, Playback: winner.Playback,
+			})
+		}
+		if err != nil {
+			if saveErr := service.repository.SavePropagation(ctx, key, winner, destination, "failed", err.Error(), now, nil); saveErr != nil {
+				return report, saveErr
+			}
+			report.Failed++
+			continue
+		}
+		outboundFingerprint := id.Derive("outbound-observation", key)
+		outbound := Observation{
+			ID: id.Derive("observation", outboundFingerprint), PersonID: winner.PersonID, CanonicalID: winner.CanonicalID,
+			SourceItemID: destination.ID, RemoteAccountID: destination.RemoteAccountID, ProviderKind: destination.ProviderKind,
+			EventKind: "outbound", Playback: winner.Playback, ObservedAt: now, ActionAt: now,
+			TimeQuality: "outbound", ExplicitAction: false, Provenance: "propagated from observation " + winner.ID,
+			Fingerprint: outboundFingerprint,
+		}
+		if err := service.repository.SavePropagation(ctx, key, winner, destination, "succeeded", "", now, &outbound); err != nil {
+			return report, err
+		}
+		report.Writes++
+	}
+	return report, nil
+}
+
+func playbackCompetes(left, right providers.Playback) bool {
+	if left.Status != right.Status {
+		return true
+	}
+	if left.Status != providers.PlaybackInProgress {
+		return false
+	}
+	return absoluteDuration(time.Duration(left.PositionMS-right.PositionMS)*time.Millisecond) > 30*time.Second
+}
+
+func absoluteDuration(value time.Duration) time.Duration {
+	if value < 0 {
+		return -value
+	}
+	return value
+}

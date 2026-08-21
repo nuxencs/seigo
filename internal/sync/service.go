@@ -1,0 +1,237 @@
+package sync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/nuxencs/seigo/internal/connections"
+	"github.com/nuxencs/seigo/internal/id"
+	"github.com/nuxencs/seigo/internal/inventory"
+	"github.com/nuxencs/seigo/internal/people"
+	"github.com/nuxencs/seigo/internal/providers"
+)
+
+var (
+	ErrPersonNotFound  = errors.New("Person not found")
+	ErrBaselineInvalid = errors.New("baseline account is not mapped to this Person")
+	ErrPlanNotFound    = errors.New("sync plan not found")
+)
+
+type Repository interface {
+	SaveSyncPreview(context.Context, string, string, Plan, []Observation) error
+	SyncPlan(context.Context, string) (Plan, error)
+	SetPlanStatus(context.Context, string, PlanStatus, time.Time) error
+	SetMutationResult(context.Context, string, MutationState, string, time.Time, *Observation) error
+	MarkPersonInitialized(context.Context, string, time.Time) error
+	SyncView(context.Context) (View, error)
+	LatestObservedBySource(context.Context) (map[string]Observation, error)
+	RecordObservation(context.Context, Observation) (bool, error)
+	RecentOutboundMatch(context.Context, string, providers.Playback, time.Time) (bool, error)
+	LatestExplicitObservations(context.Context, string, string, int) ([]Observation, error)
+	SavePlaybackProjection(context.Context, Observation, time.Time) error
+	CreatePlaybackConflict(context.Context, Conflict) error
+	PlaybackConflict(context.Context, string) (Conflict, error)
+	OpenConflictForCanonical(context.Context, string, string) (bool, error)
+	ResolvePlaybackConflict(context.Context, string, string, time.Time) error
+	PropagationState(context.Context, string) (string, error)
+	SavePropagation(context.Context, string, Observation, inventory.SourceItem, string, string, time.Time, *Observation) error
+}
+
+type Service struct {
+	repository  Repository
+	inventory   *inventory.Service
+	connections *connections.Service
+	people      *people.Service
+	providers   *providers.Registry
+	now         func() time.Time
+}
+
+func NewService(repository Repository, inventoryService *inventory.Service, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry) *Service {
+	return &Service{repository: repository, inventory: inventoryService, connections: connectionService, people: peopleService, providers: registry, now: time.Now}
+}
+
+func (service *Service) Preview(ctx context.Context, personID, baselineAccountID string) (Plan, error) {
+	peopleList, err := service.people.List(ctx)
+	if err != nil {
+		return Plan{}, err
+	}
+	var selected *people.Person
+	baselineName := ""
+	for index := range peopleList {
+		if peopleList[index].ID != personID {
+			continue
+		}
+		selected = &peopleList[index]
+		for _, mapping := range selected.Mappings {
+			if mapping.Account.ID == baselineAccountID {
+				baselineName = mapping.Account.ConnectionName + " · " + mapping.Account.Name
+			}
+		}
+		break
+	}
+	if selected == nil {
+		return Plan{}, ErrPersonNotFound
+	}
+	if baselineName == "" {
+		return Plan{}, ErrBaselineInvalid
+	}
+
+	view, err := service.inventory.View(ctx)
+	if err != nil {
+		return Plan{}, err
+	}
+	now := service.now().UTC()
+	planID, err := id.New()
+	if err != nil {
+		return Plan{}, fmt.Errorf("generate sync plan ID: %w", err)
+	}
+	plan := Plan{
+		ID: planID, PersonID: personID, PersonName: selected.Name, BaselineAccountID: baselineAccountID,
+		BaselineName: baselineName, Status: PlanPreview, CreatedAt: now, Mutations: []Mutation{},
+	}
+	byCanonical := make(map[string][]inventory.SourceItem)
+	observations := make([]Observation, 0)
+	for _, item := range view.Items {
+		if item.PersonID != personID || item.CanonicalID == "" {
+			continue
+		}
+		byCanonical[item.CanonicalID] = append(byCanonical[item.CanonicalID], item)
+		observations = append(observations, observedItem(item, now))
+	}
+	for canonicalID, items := range byCanonical {
+		var baseline *inventory.SourceItem
+		for index := range items {
+			if items[index].RemoteAccountID == baselineAccountID &&
+				(items[index].MatchStatus == inventory.MatchAutomatic || items[index].MatchStatus == inventory.MatchManual) {
+				baseline = &items[index]
+				break
+			}
+		}
+		if baseline == nil {
+			continue
+		}
+		for _, destination := range items {
+			if destination.RemoteAccountID == baselineAccountID ||
+				(destination.MatchStatus != inventory.MatchAutomatic && destination.MatchStatus != inventory.MatchManual) ||
+				playbackEqual(baseline.Playback, destination.Playback) {
+				continue
+			}
+			mutationID, err := id.New()
+			if err != nil {
+				return Plan{}, fmt.Errorf("generate mutation ID: %w", err)
+			}
+			key := id.Derive("initial-sync-mutation", planID, personID, canonicalID, destination.ID,
+				string(baseline.Playback.Status), strconv.FormatInt(baseline.Playback.PositionMS, 10), strconv.FormatInt(baseline.Playback.DurationMS, 10))
+			plan.Mutations = append(plan.Mutations, Mutation{
+				ID: mutationID, PlanID: planID, IdempotencyKey: key, CanonicalID: canonicalID,
+				Destination: destination, From: destination.Playback, To: baseline.Playback, State: MutationPending,
+			})
+		}
+	}
+	if err := service.repository.SaveSyncPreview(ctx, personID, baselineAccountID, plan, observations); err != nil {
+		return Plan{}, fmt.Errorf("save sync preview: %w", err)
+	}
+	return plan, nil
+}
+
+func (service *Service) Apply(ctx context.Context, planID string) (Plan, error) {
+	plan, err := service.repository.SyncPlan(ctx, planID)
+	if err != nil {
+		return Plan{}, err
+	}
+	if plan.Status == PlanApplied {
+		return plan, nil
+	}
+	now := service.now().UTC()
+	if err := service.repository.SetPlanStatus(ctx, plan.ID, PlanApplying, now); err != nil {
+		return Plan{}, err
+	}
+	failed := false
+	for _, mutation := range plan.Mutations {
+		if mutation.State == MutationSucceeded {
+			continue
+		}
+		_, account, endpoint, err := service.connections.InventoryAccess(ctx, mutation.Destination.RemoteAccountID)
+		if err == nil {
+			var writer providers.StateWriter
+			writer, err = service.providers.StateWriter(mutation.Destination.ProviderKind)
+			if err == nil {
+				err = writer.WritePlaybackState(ctx, providers.StateWriteRequest{
+					Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: mutation.Destination.RemoteID,
+					PreviousStatus: mutation.From.Status, Playback: mutation.To,
+				})
+			}
+		}
+		appliedAt := service.now().UTC()
+		if err != nil {
+			failed = true
+			if saveErr := service.repository.SetMutationResult(ctx, mutation.ID, MutationFailed, err.Error(), appliedAt, nil); saveErr != nil {
+				return Plan{}, saveErr
+			}
+			continue
+		}
+		observation := outboundMutation(plan, mutation, appliedAt)
+		if err := service.repository.SetMutationResult(ctx, mutation.ID, MutationSucceeded, "", appliedAt, &observation); err != nil {
+			return Plan{}, err
+		}
+	}
+	finishedAt := service.now().UTC()
+	status := PlanApplied
+	if failed {
+		status = PlanFailed
+	}
+	if err := service.repository.SetPlanStatus(ctx, plan.ID, status, finishedAt); err != nil {
+		return Plan{}, err
+	}
+	if !failed {
+		if err := service.repository.MarkPersonInitialized(ctx, plan.PersonID, finishedAt); err != nil {
+			return Plan{}, err
+		}
+	}
+	return service.repository.SyncPlan(ctx, plan.ID)
+}
+
+func (service *Service) View(ctx context.Context) (View, error) {
+	return service.repository.SyncView(ctx)
+}
+
+func playbackEqual(left, right providers.Playback) bool {
+	if left.Status != right.Status {
+		return false
+	}
+	if left.Status == providers.PlaybackInProgress {
+		delta := left.PositionMS - right.PositionMS
+		if delta < 0 {
+			delta = -delta
+		}
+		return delta <= 1_000
+	}
+	return true
+}
+
+func observedItem(item inventory.SourceItem, observedAt time.Time) Observation {
+	fingerprint := id.Derive("playback-observation", item.ID, string(item.Playback.Status),
+		strconv.FormatInt(item.Playback.PositionMS, 10), strconv.FormatInt(item.Playback.DurationMS, 10),
+		strconv.FormatInt(item.Playback.LastPlayedAt.Unix(), 10))
+	return Observation{
+		ID: id.Derive("observation", fingerprint), PersonID: item.PersonID, CanonicalID: item.CanonicalID,
+		SourceItemID: item.ID, RemoteAccountID: item.RemoteAccountID, ProviderKind: item.ProviderKind,
+		EventKind: "observed", Playback: item.Playback, ObservedAt: observedAt, ActionAt: observedAt,
+		TimeQuality: "observed", ExplicitAction: false,
+		Provenance: "inventory preview", Fingerprint: fingerprint,
+	}
+}
+
+func outboundMutation(plan Plan, mutation Mutation, observedAt time.Time) Observation {
+	fingerprint := id.Derive("outbound-observation", mutation.IdempotencyKey)
+	return Observation{
+		ID: id.Derive("observation", fingerprint), PersonID: plan.PersonID, CanonicalID: mutation.CanonicalID,
+		SourceItemID: mutation.Destination.ID, RemoteAccountID: mutation.Destination.RemoteAccountID,
+		ProviderKind: mutation.Destination.ProviderKind, EventKind: "outbound", Playback: mutation.To,
+		ObservedAt: observedAt, ActionAt: observedAt, TimeQuality: "outbound", ExplicitAction: false,
+		Provenance: "initial sync plan " + plan.ID, Fingerprint: fingerprint,
+	}
+}

@@ -1,0 +1,12 @@
+{
+  "name": "seigo",
+  "private": true,
+  "packageManager": "bun@1.4.0",
+  "workspaces": ["web"],
+  "scripts": {
+    "build": "bun run --cwd web build",
+    "dev": "bun run --cwd web dev",
+    "lint": "bun run --cwd web lint",
+    "typecheck": "bun run --cwd web typecheck"
+  }
+}
