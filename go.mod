@@ -1,9 +1,10 @@
 module github.com/nuxencs/seigo
 
-go 1.25.0
+go 1.27.0
 
 require (
 	github.com/Masterminds/squirrel v1.5.4
+	github.com/go-chi/chi/v5 v5.3.2
 	github.com/jackc/pgx/v5 v5.10.0
 	golang.org/x/crypto v0.55.0
 	modernc.org/sqlite v1.57.0

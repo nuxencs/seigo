@@ -1,161 +1,101 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Check, Clock3, Copy, RefreshCw, Webhook } from "lucide-react";
-import { AppShell } from "../components/AppShell";
-import { api, type AutomationView, type Connection, type Webhook as WebhookConfiguration } from "../lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bell, Clock3 } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { MotionPage } from "../components/MotionPage";
+import { StatefulButton } from "../components/StatefulButton";
+import { WorkingIcon } from "../components/WorkingIcon";
+import { api, type AutomationView } from "../lib/api";
+import { useToast } from "../lib/toast-context";
 
-type SettingsPageProps = {
-  username: string;
-  onLogout: () => void;
-};
+export function SettingsPage() {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+  const [pollMinutes, setPollMinutes] = useState<number | null>(null);
+  const [fullCheckHours, setFullCheckHours] = useState<number | null>(null);
+  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean | null>(null);
+  const [notificationURL, setNotificationURL] = useState("");
+  const [failureThreshold, setFailureThreshold] = useState<number | null>(null);
+  const automation = useQuery({ queryKey: ["automation"], queryFn: ({ signal }) => api.automation(signal), refetchInterval: 30_000 });
 
-export function SettingsPage({ username, onLogout }: SettingsPageProps) {
-  const [view, setView] = useState<AutomationView | null>(null);
-  const [connections, setConnections] = useState<Connection[]>([]);
-  const [pollMinutes, setPollMinutes] = useState(5);
-  const [reconcileHours, setReconcileHours] = useState(24);
-  const [busy, setBusy] = useState("");
-  const [pendingRotate, setPendingRotate] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const visiblePollMinutes = pollMinutes ?? (automation.data?.settings.poll_interval_seconds ?? 1800) / 60;
+  const visibleFullCheckHours = fullCheckHours ?? (automation.data?.settings.reconcile_interval_seconds ?? 86_400) / 3600;
+  const visibleNotificationsEnabled = notificationsEnabled ?? automation.data?.notifications.enabled ?? false;
+  const visibleFailureThreshold = failureThreshold ?? automation.data?.notifications.failure_threshold ?? 3;
 
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.all([api.automation(controller.signal), api.connections(controller.signal)])
-      .then(([automation, connectionResult]) => {
-        setView(automation);
-        setConnections(connectionResult.connections);
-        setPollMinutes(automation.settings.poll_interval_seconds / 60);
-        setReconcileHours(automation.settings.reconcile_interval_seconds / 3600);
-      })
-      .catch((requestError: unknown) => {
-        if (requestError instanceof DOMException && requestError.name === "AbortError") return;
-        setError(requestError instanceof Error ? requestError.message : "Automation settings could not be loaded.");
-      });
-    return () => controller.abort();
-  }, []);
+  const updateView = (updater: (current: AutomationView) => AutomationView) => queryClient.setQueryData<AutomationView>(["automation"], (current) => current ? updater(current) : current);
+  const saveSchedule = useMutation({
+    mutationFn: api.updateAutomationSettings,
+    onSuccess: (settings) => { updateView((current) => ({ ...current, settings })); pushToast("Sync schedule saved."); },
+    onError: (error) => pushToast(error.message, { tone: "error" }),
+  });
+  const saveNotifications = useMutation({
+    mutationFn: api.updateNotificationSettings,
+    onSuccess: (notifications) => { updateView((current) => ({ ...current, notifications })); setNotificationURL(""); pushToast(notifications.enabled ? "Problem notifications enabled." : "Problem notifications disabled."); },
+    onError: (error) => pushToast(error.message, { tone: "error" }),
+  });
+  const error = automation.error?.message || "";
 
-  const webhooks = useMemo(() => new Map((view?.webhooks ?? []).map((item) => [item.connection_id, item])), [view]);
-
-  async function saveSettings(event: FormEvent<HTMLFormElement>) {
+  function submitSchedule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy("settings");
-    setError("");
-    setNotice("");
-    try {
-      const settings = await api.updateAutomationSettings({
-        poll_interval_seconds: Math.round(pollMinutes * 60),
-        reconcile_interval_seconds: Math.round(reconcileHours * 3600),
-      });
-      setView((current) => current ? { ...current, settings } : current);
-      setNotice("Automation schedule saved. New intervals are active now.");
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Automation settings could not be saved.");
-    } finally {
-      setBusy("");
-    }
+    saveSchedule.mutate({ poll_interval_seconds: Math.round(visiblePollMinutes * 60), reconcile_interval_seconds: Math.round(visibleFullCheckHours * 3600) });
   }
 
-  async function configureWebhook(connectionID: string, rotate: boolean) {
-    setBusy(connectionID);
-    setError("");
-    setNotice("");
-    try {
-      const webhook = await api.ensureWebhook(connectionID, rotate);
-      setView((current) => current ? {
-        ...current,
-        webhooks: [...current.webhooks.filter((item) => item.connection_id !== connectionID), webhook],
-      } : current);
-      setPendingRotate("");
-      setNotice(rotate ? "Webhook URL rotated. Replace the old URL in the media server." : "Webhook URL created.");
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "The webhook URL could not be prepared.");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function copyWebhook(webhook: WebhookConfiguration) {
-    const url = `${window.location.origin}${webhook.path}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setNotice("Webhook URL copied.");
-    } catch {
-      setError("The browser could not copy the URL. Select it manually.");
-    }
-  }
-
-  async function logout() {
-    try {
-      await api.logout();
-    } finally {
-      onLogout();
-    }
+  function submitNotifications(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    saveNotifications.mutate({ enabled: visibleNotificationsEnabled, webhook_url: notificationURL, clear_webhook_url: false, failure_threshold: visibleFailureThreshold });
   }
 
   return (
-    <AppShell username={username} statusLabel="Automation control" statusDetail="Webhook + poll + reconcile" onLogout={logout}>
-      <main className="resource-page settings-page">
-        <header className="resource-header">
-          <h1>Automation</h1>
-          <p>Webhooks carry the fast signal. Polling catches ordinary changes. Full reconciliation repairs anything both paths missed.</p>
-        </header>
-
-        {(error || notice) && <div className={`page-message${error ? " page-message--error" : ""}`} role={error ? "alert" : "status"}>{error || notice}</div>}
+    <MotionPage>
+        <header className="page-header"><div><h1>Settings</h1><p>Defaults work for most home media stacks.</p></div></header>
+        {error && <div className="message message--error" role="alert">{error}</div>}
 
         <div className="settings-grid">
-          <section className="settings-panel" aria-labelledby="cadence-title">
-            <div className="settings-panel__heading"><Clock3 aria-hidden="true" /><h2 id="cadence-title">Recovery cadence</h2></div>
-            <form className="resource-form" onSubmit={saveSettings}>
-              <div className="form-field"><label htmlFor="poll-interval">Poll interval</label><div className="unit-input"><input id="poll-interval" max={1440} min={0.5} onChange={(event) => setPollMinutes(event.target.valueAsNumber)} required step={0.5} type="number" value={pollMinutes} /><span>minutes</span></div><small>Default 5 minutes. Allowed range: 30 seconds to 24 hours.</small></div>
-              <div className="form-field"><label htmlFor="reconcile-interval">Full reconciliation</label><div className="unit-input"><input id="reconcile-interval" max={168} min={0.25} onChange={(event) => setReconcileHours(event.target.valueAsNumber)} required step={0.25} type="number" value={reconcileHours} /><span>hours</span></div><small>Default 24 hours. Allowed range: 15 minutes to 7 days.</small></div>
-              <button className="button button--primary" disabled={busy === "settings"} type="submit">{busy === "settings" ? "Saving…" : "Save cadence"}</button>
+          <section className="panel settings-panel" aria-labelledby="schedule-title">
+            <div className="panel-heading"><h2 id="schedule-title"><Clock3 aria-hidden="true" /> Sync schedule</h2></div>
+            <form className="stack-form" onSubmit={submitSchedule}>
+              <label><span>Check for changes every</span><div className="unit-input"><input max={1440} min={30} onChange={(event) => setPollMinutes(event.target.valueAsNumber)} required step={5} type="number" value={visiblePollMinutes} /><span>minutes</span></div><small>Default: 30 minutes. Range: 30 minutes to 24 hours.</small></label>
+              <label><span>Refresh servers and scan everything every</span><div className="unit-input"><input max={168} min={0.25} onChange={(event) => setFullCheckHours(event.target.valueAsNumber)} required step={0.25} type="number" value={visibleFullCheckHours} /><span>hours</span></div><small>Default: 24 hours. Range: 15 minutes to 7 days.</small></label>
+              <StatefulButton active={saveSchedule.isPending} activeContent={<><WorkingIcon active /> Saving...</>} className="button button--primary" disabled={saveSchedule.isPending} idleContent="Save schedule" type="submit" />
             </form>
           </section>
 
-          <section className="settings-panel settings-panel--wide" aria-labelledby="webhooks-title">
-            <div className="settings-panel__heading"><Webhook aria-hidden="true" /><h2 id="webhooks-title">Provider webhooks</h2></div>
-            <p className="settings-intro">Create one high-entropy URL per connection. Add it to that server's webhook settings. Any valid delivery starts a deduplicated reconciliation run.</p>
-            <div className="webhook-list">
-              {connections.length === 0 && <p className="settings-empty">Connect a media server before creating webhook URLs.</p>}
-              {connections.map((connection) => {
-                const webhook = webhooks.get(connection.id);
-                const url = webhook ? `${window.location.origin}${webhook.path}` : "";
-                return (
-                  <article className="webhook-row" key={connection.id}>
-                    <div><span className={`provider-dot provider-dot--${connection.kind}`} /><strong>{connection.name}</strong><small>{connection.kind}</small></div>
-                    {webhook ? <code>{url}</code> : <p>No webhook credential yet</p>}
-                    <div className="row-actions">
-                      {webhook && <button aria-label={`Copy ${connection.name} webhook URL`} className="icon-button" onClick={() => void copyWebhook(webhook)} type="button"><Copy aria-hidden="true" /></button>}
-                      {webhook && pendingRotate === connection.id ? (
-                        <span className="confirm-actions"><button className="button button--danger button--compact" disabled={busy === connection.id} onClick={() => void configureWebhook(connection.id, true)} type="button">Confirm rotation</button><button className="button button--compact" onClick={() => setPendingRotate("")} type="button">Cancel</button></span>
-                      ) : (
-                        <button className="button button--compact" disabled={busy === connection.id} onClick={() => webhook ? setPendingRotate(connection.id) : void configureWebhook(connection.id, false)} type="button">{webhook ? <><RefreshCw aria-hidden="true" /> Rotate URL</> : <><Check aria-hidden="true" /> Create URL</>}</button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+          <section className="panel settings-panel" aria-labelledby="notifications-title">
+            <div className="panel-heading"><h2 id="notifications-title"><Bell aria-hidden="true" /> Problem notifications</h2></div>
+            <form className="stack-form" onSubmit={submitNotifications}>
+              <label className="check-field"><input checked={visibleNotificationsEnabled} onChange={(event) => setNotificationsEnabled(event.target.checked)} type="checkbox" /><span>Send a webhook when sync needs attention</span></label>
+              <label><span>Webhook URL</span><input onChange={(event) => setNotificationURL(event.target.value)} placeholder={automation.data?.notifications.configured ? "Configured. Leave blank to keep it." : "https://example.com/webhook"} type="url" value={notificationURL} /><small>The URL is encrypted. seigo also sends a recovery message.</small></label>
+              <label><span>Notify after</span><div className="unit-input"><input max={10} min={1} onChange={(event) => setFailureThreshold(event.target.valueAsNumber)} required type="number" value={visibleFailureThreshold} /><span>failed checks</span></div><small>Default: 3. This avoids alerts for short outages.</small></label>
+              <StatefulButton active={saveNotifications.isPending} activeContent={<><WorkingIcon active /> Saving...</>} className="button button--primary" disabled={saveNotifications.isPending} idleContent="Save notifications" type="submit" />
+            </form>
           </section>
         </div>
 
-        <section className="settings-panel run-ledger" aria-labelledby="run-ledger-title">
-          <div className="settings-panel__heading"><RefreshCw aria-hidden="true" /><h2 id="run-ledger-title">Recent runs</h2></div>
-          {!view || view.runs.length === 0 ? <p className="settings-empty">No automated or manual run has completed yet.</p> : (
-            <div className="run-table" role="table" aria-label="Recent synchronization runs">
-              {view.runs.map((run) => (
-                <div className="run-table__row" role="row" key={run.id}>
-                  <span className={`run-state run-state--${run.state}`} role="cell">{run.state}</span>
-                  <strong role="cell">{run.trigger}</strong>
-                  <time dateTime={run.started_at} role="cell">{new Date(run.started_at).toLocaleString()}</time>
-                  <span role="cell">{run.writes} writes · {run.conflicts} conflicts</span>
-                  {run.error_message && <small role="cell">{run.error_message}</small>}
-                </div>
-              ))}
-            </div>
+        <section className="panel table-panel" aria-labelledby="runs-title">
+          <div className="panel-heading"><h2 id="runs-title">Recent checks</h2><span>{automation.data?.runs.length ?? 0}</span></div>
+          {!automation.data?.runs.length ? <div className="empty-row">No checks have finished yet.</div> : (
+            <div className="table-scroll"><table className="data-table"><thead><tr><th>Status</th><th>Started by</th><th>Time</th><th>Result</th></tr></thead><tbody>{automation.data.runs.map((run) => <tr key={run.id}><td><span className={`state-tag state-tag--${run.state}`}>{plainRunState(run.state)}</span></td><td>{plainTrigger(run.trigger)}</td><td><time dateTime={run.started_at}>{new Date(run.started_at).toLocaleString()}</time></td><td><strong>{countLabel(run.writes, "change")}</strong><small>{run.failed ? `${countLabel(run.failed, "item")} failed. ${run.error_message ?? ""}` : run.conflicts ? `${countLabel(run.conflicts, "item")} ${run.conflicts === 1 ? "needs" : "need"} attention` : "No problems"}</small></td></tr>)}</tbody></table></div>
           )}
         </section>
-      </main>
-    </AppShell>
+    </MotionPage>
   );
+}
+
+function plainRunState(state: string) {
+  if (state === "completed") return "Done";
+  if (state === "degraded") return "Problem";
+  if (state === "running") return "Running";
+  return "Failed";
+}
+
+function countLabel(count: number, singular: string) {
+  return `${count} ${singular}${count === 1 ? "" : "s"}`;
+}
+
+function plainTrigger(trigger: string) {
+  if (trigger === "startup") return "App start";
+  if (trigger === "reconcile") return "Full check";
+  if (trigger === "poll") return "Schedule";
+  if (trigger === "retry") return "Retry";
+  return trigger === "webhook" ? "Webhook" : "Manual";
 }

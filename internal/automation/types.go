@@ -6,8 +6,8 @@ import (
 )
 
 const (
-	DefaultPollInterval      = 5 * time.Minute
-	MinimumPollInterval      = 30 * time.Second
+	DefaultPollInterval      = 30 * time.Minute
+	MinimumPollInterval      = 30 * time.Minute
 	MaximumPollInterval      = 24 * time.Hour
 	DefaultReconcileInterval = 24 * time.Hour
 	MinimumReconcileInterval = 15 * time.Minute
@@ -26,6 +26,8 @@ const (
 	TriggerWebhook   Trigger = "webhook"
 	TriggerPoll      Trigger = "poll"
 	TriggerReconcile Trigger = "reconcile"
+	TriggerStartup   Trigger = "startup"
+	TriggerRetry     Trigger = "retry"
 )
 
 type Settings struct {
@@ -50,7 +52,7 @@ func (settings Settings) Response() SettingsResponse {
 
 func ValidateSettings(settings Settings) error {
 	if settings.PollInterval < MinimumPollInterval || settings.PollInterval > MaximumPollInterval {
-		return errors.New("poll interval must be between 30 seconds and 24 hours")
+		return errors.New("poll interval must be between 30 minutes and 24 hours")
 	}
 	if settings.ReconcileInterval < MinimumReconcileInterval || settings.ReconcileInterval > MaximumReconcileInterval {
 		return errors.New("reconciliation interval must be between 15 minutes and 7 days")
@@ -85,7 +87,49 @@ type Webhook struct {
 }
 
 type View struct {
-	Settings SettingsResponse `json:"settings"`
-	Runs     []Run            `json:"runs"`
-	Webhooks []Webhook        `json:"webhooks"`
+	Settings      SettingsResponse             `json:"settings"`
+	Status        Status                       `json:"status"`
+	Notifications NotificationSettingsResponse `json:"notifications"`
+	Runs          []Run                        `json:"runs"`
+	Webhooks      []Webhook                    `json:"webhooks"`
+}
+
+type Status struct {
+	State         string     `json:"state"`
+	Message       string     `json:"message"`
+	LastCheckAt   *time.Time `json:"last_check_at,omitempty"`
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
+	NextCheckAt   *time.Time `json:"next_check_at,omitempty"`
+	Failed        int        `json:"failed"`
+	Conflicts     int        `json:"conflicts"`
+}
+
+type NotificationSettings struct {
+	Enabled             bool      `json:"enabled"`
+	EncryptedWebhookURL []byte    `json:"-"`
+	FailureThreshold    int       `json:"failure_threshold"`
+	UpdatedAt           time.Time `json:"updated_at"`
+}
+
+type NotificationSettingsInput struct {
+	Enabled          bool   `json:"enabled"`
+	WebhookURL       string `json:"webhook_url"`
+	ClearWebhookURL  bool   `json:"clear_webhook_url"`
+	FailureThreshold int    `json:"failure_threshold"`
+}
+
+type NotificationSettingsResponse struct {
+	Enabled          bool      `json:"enabled"`
+	Configured       bool      `json:"configured"`
+	FailureThreshold int       `json:"failure_threshold"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+type Notification struct {
+	Event     string    `json:"event"`
+	State     string    `json:"state"`
+	Message   string    `json:"message"`
+	Failed    int       `json:"failed"`
+	Conflicts int       `json:"conflicts"`
+	At        time.Time `json:"at"`
 }

@@ -15,7 +15,7 @@ Restore into an empty data directory:
 2. Place the saved database and key at the configured paths.
 3. Set file ownership for the unprivileged service user. Restrict the key to that user.
 4. Start the same `seigo` version or a newer version. Startup applies forward migrations.
-5. Sign in, open Connections, and refresh one server to verify credential decryption.
+5. Sign in, open Servers, and refresh one server to verify credential decryption.
 
 Do not copy a live SQLite database without also copying its `-wal` and `-shm` files. A stopped-service copy is the preferred direct path.
 
@@ -35,8 +35,8 @@ pg_restore --clean --if-exists --no-owner --dbname="$SEIGO_DATABASE_URL" seigo.d
 cp ./seigo.key /var/lib/seigo/seigo.key
 ```
 
-Set secure ownership on the key, then start `seigo` and verify one Connection refresh.
+Set secure ownership on the key, then start `seigo` and verify one server refresh.
 
 ## Recovery test
 
-Test a backup on an isolated host or database. Successful startup is not enough. Sign in, list Connections, refresh one provider, inspect the latest Activity entry, and run a reconciliation that produces no unexpected writes.
+Test a backup on an isolated host or database. Successful startup is not enough. Sign in, list Servers, refresh one provider, inspect the latest Activity entry, and run a full scan that produces no unexpected writes.

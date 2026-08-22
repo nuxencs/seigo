@@ -17,6 +17,8 @@ var (
 	ErrCredentialMissing            = errors.New("remote account credential is not ready")
 	ErrCredentialProvisioning       = errors.New("remote account does not support credential provisioning")
 	ErrCredentialAlreadyProvisioned = errors.New("remote account credential is already ready")
+	ErrLibraryNotFound              = errors.New("library not found")
+	ErrLibraryUnsupported           = errors.New("library is not supported")
 )
 
 type Connection struct {
@@ -28,6 +30,7 @@ type Connection struct {
 	ServerName     string                 `json:"server_name"`
 	ServerVersion  string                 `json:"server_version"`
 	Status         string                 `json:"status"`
+	StorageGroup   string                 `json:"storage_group"`
 	LastCheckedAt  time.Time              `json:"last_checked_at"`
 	CreatedAt      time.Time              `json:"created_at"`
 	UpdatedAt      time.Time              `json:"updated_at"`
@@ -62,10 +65,18 @@ type Library struct {
 }
 
 type CreateInput struct {
-	Kind    providers.Kind
-	Name    string
-	BaseURL string
-	Token   string
+	Kind         providers.Kind
+	Name         string
+	BaseURL      string
+	Token        string
+	StorageGroup string
+}
+
+type UpdateInput struct {
+	Name         string
+	BaseURL      string
+	Token        string
+	StorageGroup string
 }
 
 type Repository interface {
@@ -75,6 +86,7 @@ type Repository interface {
 	DeleteConnection(context.Context, string) error
 	RemoteAccount(context.Context, string) (RemoteAccount, error)
 	UpdateRemoteAccountCredential(context.Context, string, providers.CredentialState, []byte) error
+	UpdateLibraryEnabled(context.Context, string, string, bool) error
 }
 
 type Service struct {
@@ -104,17 +116,22 @@ func (service *Service) Create(ctx context.Context, input CreateInput) (Connecti
 	if len(token) > 4096 {
 		return Connection{}, errors.New("access token is too long")
 	}
+	storageGroup, err := normalizeStorageGroup(input.StorageGroup)
+	if err != nil {
+		return Connection{}, err
+	}
 	connectionID, err := id.New()
 	if err != nil {
 		return Connection{}, fmt.Errorf("generate connection ID: %w", err)
 	}
 
 	return service.buildSnapshot(ctx, Connection{
-		ID:        connectionID,
-		Kind:      input.Kind,
-		Name:      name,
-		BaseURL:   baseURL,
-		CreatedAt: service.now().UTC(),
+		ID:           connectionID,
+		Kind:         input.Kind,
+		Name:         name,
+		BaseURL:      baseURL,
+		StorageGroup: storageGroup,
+		CreatedAt:    service.now().UTC(),
 	}, token)
 }
 
@@ -128,6 +145,49 @@ func (service *Service) Refresh(ctx context.Context, connectionID string) (Conne
 		return Connection{}, fmt.Errorf("open connection credential: %w", err)
 	}
 	return service.buildSnapshot(ctx, connection, token)
+}
+
+func (service *Service) Update(ctx context.Context, connectionID string, input UpdateInput) (Connection, error) {
+	connection, err := service.repository.Connection(ctx, connectionID)
+	if err != nil {
+		return Connection{}, err
+	}
+	name := strings.TrimSpace(input.Name)
+	if len([]rune(name)) < 2 || len([]rune(name)) > 80 {
+		return Connection{}, errors.New("connection name must contain between 2 and 80 characters")
+	}
+	baseURL, err := providers.NormalizeBaseURL(input.BaseURL)
+	if err != nil {
+		return Connection{}, err
+	}
+	storageGroup, err := normalizeStorageGroup(input.StorageGroup)
+	if err != nil {
+		return Connection{}, err
+	}
+	token := strings.TrimSpace(input.Token)
+	if token == "" {
+		token, err = service.secrets.Open(connection.EncryptedToken, connectionPurpose(connection.ID))
+		if err != nil {
+			return Connection{}, fmt.Errorf("open connection credential: %w", err)
+		}
+	} else {
+		if len(token) > 4096 {
+			return Connection{}, errors.New("access token is too long")
+		}
+		connection.EncryptedToken = nil
+	}
+	connection.Name = name
+	connection.BaseURL = baseURL
+	connection.StorageGroup = storageGroup
+	return service.buildSnapshot(ctx, connection, token)
+}
+
+func normalizeStorageGroup(value string) (string, error) {
+	value = strings.Join(strings.Fields(value), " ")
+	if len([]rune(value)) > 80 {
+		return "", errors.New("shared storage group must contain 80 characters or fewer")
+	}
+	return value, nil
 }
 
 func (service *Service) List(ctx context.Context) ([]Connection, error) {
@@ -145,12 +205,42 @@ func (service *Service) Delete(ctx context.Context, connectionID string) error {
 	return service.repository.DeleteConnection(ctx, connectionID)
 }
 
+func (service *Service) SetLibraryEnabled(ctx context.Context, connectionID, libraryID string, enabled bool) (Connection, error) {
+	connection, err := service.repository.Connection(ctx, connectionID)
+	if err != nil {
+		return Connection{}, err
+	}
+	found := false
+	for _, library := range connection.Libraries {
+		if library.ID != libraryID {
+			continue
+		}
+		found = true
+		if enabled && !library.Supported {
+			return Connection{}, ErrLibraryUnsupported
+		}
+		break
+	}
+	if !found {
+		return Connection{}, ErrLibraryNotFound
+	}
+	if err := service.repository.UpdateLibraryEnabled(ctx, connectionID, libraryID, enabled); err != nil {
+		return Connection{}, err
+	}
+	connection, err = service.repository.Connection(ctx, connectionID)
+	if err != nil {
+		return Connection{}, err
+	}
+	connection.Capabilities, _ = providers.CapabilitiesFor(connection.Kind)
+	return connection, nil
+}
+
 func (service *Service) ProvisionAccountCredential(ctx context.Context, accountID, pin string) (RemoteAccount, error) {
 	account, err := service.repository.RemoteAccount(ctx, accountID)
 	if err != nil {
 		return RemoteAccount{}, err
 	}
-	if account.CredentialState != providers.CredentialRequiresPIN {
+	if account.CredentialState != providers.CredentialRequiresPIN && account.CredentialState != providers.CredentialAccount {
 		return RemoteAccount{}, ErrCredentialAlreadyProvisioned
 	}
 	connection, err := service.repository.Connection(ctx, account.ConnectionID)
@@ -292,7 +382,12 @@ func (service *Service) buildSnapshot(ctx context.Context, connection Connection
 	if err := service.repository.SaveConnectionSnapshot(ctx, connection); err != nil {
 		return Connection{}, fmt.Errorf("save connection: %w", err)
 	}
-	return connection, nil
+	saved, err := service.repository.Connection(ctx, connection.ID)
+	if err != nil {
+		return Connection{}, fmt.Errorf("reload connection: %w", err)
+	}
+	saved.Capabilities, _ = providers.CapabilitiesFor(saved.Kind)
+	return saved, nil
 }
 
 func connectionPurpose(connectionID string) string {

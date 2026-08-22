@@ -1,5 +1,8 @@
-import { useId, useState, type FormEvent } from "react";
+import { useForm } from "@tanstack/react-form";
 import { Eye, EyeOff } from "lucide-react";
+import { useId, useState } from "react";
+import { StatefulButton } from "./StatefulButton";
+import { WorkingIcon } from "./WorkingIcon";
 
 type CredentialsFormProps = {
   action: string;
@@ -19,88 +22,29 @@ export function CredentialsForm({
   onSubmit,
 }: CredentialsFormProps) {
   const errorID = useId();
-  const usernameID = useId();
-  const passwordID = useId();
-  const confirmationID = useId();
-  const [username, setUsername] = useState(initialUsername);
-  const [password, setPassword] = useState("");
-  const [confirmation, setConfirmation] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [localError, setLocalError] = useState("");
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setLocalError("");
-    if (confirmPassword && password !== confirmation) {
-      setLocalError("The passwords do not match.");
-      return;
-    }
-    await onSubmit(username, password);
-  }
-
-  const visibleError = localError || error;
+  const form = useForm({
+    defaultValues: { username: initialUsername, password: "", confirmation: "" },
+    onSubmit: async ({ value }) => onSubmit(value.username, value.password),
+  });
 
   return (
-    <form className="credentials-form" onSubmit={submit} aria-describedby={visibleError ? errorID : undefined}>
-      <div className="form-field">
-        <label htmlFor={usernameID}>Operator name</label>
-        <input
-          autoComplete="username"
-          id={usernameID}
-          minLength={3}
-          maxLength={64}
-          required
-          value={username}
-          onChange={(event) => setUsername(event.target.value)}
-        />
-      </div>
-      <div className="form-field">
-        <label htmlFor={passwordID}>Password</label>
-        <span className="password-field">
-          <input
-            autoComplete={confirmPassword ? "new-password" : "current-password"}
-            id={passwordID}
-            minLength={12}
-            maxLength={1024}
-            required
-            type={showPassword ? "text" : "password"}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-          <button
-            aria-label={showPassword ? "Hide password" : "Show password"}
-            className="icon-button"
-            onClick={() => setShowPassword((visible) => !visible)}
-            type="button"
-          >
-            {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-          </button>
-        </span>
-        {confirmPassword && <small>At least 12 characters</small>}
-      </div>
+    <form className="credentials-form" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); void form.handleSubmit(); }} aria-describedby={error ? errorID : undefined}>
+      <form.Field name="username" validators={{ onChange: ({ value }) => value.trim().length < 3 ? "Use at least 3 characters." : undefined }}>
+        {(field) => <label><span>Username</span><input autoComplete="username" maxLength={64} onBlur={field.handleBlur} onChange={(event) => field.handleChange(event.target.value)} required value={field.state.value} />{field.state.meta.errors[0] && <small className="field-error">{String(field.state.meta.errors[0])}</small>}</label>}
+      </form.Field>
+      <form.Field name="password" validators={{ onChange: ({ value }) => value.length < 12 ? "Use at least 12 characters." : undefined }}>
+        {(field) => <label><span>Password</span><span className="password-field"><input aria-label="Password" autoComplete={confirmPassword ? "new-password" : "current-password"} maxLength={1024} onBlur={field.handleBlur} onChange={(event) => field.handleChange(event.target.value)} required type={showPassword ? "text" : "password"} value={field.state.value} /><StatefulButton active={showPassword} activeContent={<EyeOff aria-hidden="true" />} aria-label={showPassword ? "Hide password" : "Show password"} className="icon-button" idleContent={<Eye aria-hidden="true" />} onClick={() => setShowPassword((visible) => !visible)} type="button" /></span>{field.state.meta.errors[0] && <small className="field-error">{String(field.state.meta.errors[0])}</small>}</label>}
+      </form.Field>
       {confirmPassword && (
-        <div className="form-field">
-          <label htmlFor={confirmationID}>Confirm password</label>
-          <input
-            autoComplete="new-password"
-            id={confirmationID}
-            minLength={12}
-            maxLength={1024}
-            required
-            type={showPassword ? "text" : "password"}
-            value={confirmation}
-            onChange={(event) => setConfirmation(event.target.value)}
-          />
-        </div>
+        <form.Field name="confirmation" validators={{ onChangeListenTo: ["password"], onChange: ({ value, fieldApi }) => value !== fieldApi.form.getFieldValue("password") ? "Passwords do not match." : undefined }}>
+          {(field) => <label><span>Confirm password</span><input aria-label="Confirm password" autoComplete="new-password" maxLength={1024} onBlur={field.handleBlur} onChange={(event) => field.handleChange(event.target.value)} required type={showPassword ? "text" : "password"} value={field.state.value} />{field.state.meta.errors[0] && <small className="field-error">{String(field.state.meta.errors[0])}</small>}</label>}
+        </form.Field>
       )}
-      {visibleError && (
-        <p className="form-error" id={errorID} role="alert">
-          {visibleError}
-        </p>
-      )}
-      <button className="button button--primary button--wide" disabled={busy} type="submit">
-        {busy ? "Working…" : action}
-      </button>
+      {error && <p className="form-error" id={errorID} role="alert">{error}</p>}
+      <form.Subscribe selector={(state) => [state.canSubmit, state.isSubmitting]}>
+        {([canSubmit, isSubmitting]) => <StatefulButton active={busy || isSubmitting} activeContent={<><WorkingIcon active /> Working...</>} className="button button--primary button--wide" disabled={busy || !canSubmit || isSubmitting} idleContent={action} type="submit" />}
+      </form.Subscribe>
     </form>
   );
 }

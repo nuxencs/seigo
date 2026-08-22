@@ -17,8 +17,9 @@ const (
 	MatchUnmatched MatchStatus = "unmatched"
 )
 
-type SourceItem struct {
+type AccountItem struct {
 	ID              string                 `json:"id"`
+	ServerItemID    string                 `json:"server_item_id"`
 	PersonID        string                 `json:"person_id"`
 	PersonName      string                 `json:"person_name,omitempty"`
 	RemoteAccountID string                 `json:"remote_account_id"`
@@ -31,16 +32,45 @@ type SourceItem struct {
 	MediaType       providers.MediaType    `json:"media_type"`
 	Title           string                 `json:"title"`
 	NormalizedTitle string                 `json:"-"`
-	Year            int                    `json:"year,omitempty"`
+	Year            int                    `json:"year,omitempty,omitzero"`
 	SeriesTitle     string                 `json:"series_title,omitempty"`
-	SeasonNumber    int                    `json:"season_number,omitempty"`
-	EpisodeNumber   int                    `json:"episode_number,omitempty"`
-	DurationMS      int64                  `json:"duration_ms,omitempty"`
+	SeasonNumber    int                    `json:"season_number,omitempty,omitzero"`
+	EpisodeNumber   int                    `json:"episode_number,omitempty,omitzero"`
+	DurationMS      int64                  `json:"duration_ms,omitempty,omitzero"`
 	Path            string                 `json:"path,omitempty"`
 	NormalizedPath  string                 `json:"-"`
 	DirectIDs       []providers.ProviderID `json:"direct_ids"`
 	SeriesIDs       []providers.ProviderID `json:"series_ids"`
 	Playback        providers.Playback     `json:"playback"`
+	ScannedAt       time.Time              `json:"scanned_at"`
+	CanonicalID     string                 `json:"canonical_id,omitempty"`
+	MatchStatus     MatchStatus            `json:"match_status"`
+	MatchReason     string                 `json:"match_reason"`
+}
+
+// ServerItem is one media copy stored by one server library. It owns media
+// identity and match evidence. Account-specific access and playback state are
+// projected through AccountItem.
+type ServerItem struct {
+	ID              string                 `json:"id"`
+	LibraryID       string                 `json:"library_id"`
+	ConnectionID    string                 `json:"connection_id"`
+	ConnectionName  string                 `json:"connection_name,omitempty"`
+	StorageGroup    string                 `json:"-"`
+	ProviderKind    providers.Kind         `json:"provider_kind"`
+	RemoteID        string                 `json:"remote_id"`
+	MediaType       providers.MediaType    `json:"media_type"`
+	Title           string                 `json:"title"`
+	NormalizedTitle string                 `json:"-"`
+	Year            int                    `json:"year,omitempty,omitzero"`
+	SeriesTitle     string                 `json:"series_title,omitempty"`
+	SeasonNumber    int                    `json:"season_number,omitempty,omitzero"`
+	EpisodeNumber   int                    `json:"episode_number,omitempty,omitzero"`
+	DurationMS      int64                  `json:"duration_ms,omitempty,omitzero"`
+	Path            string                 `json:"path,omitempty"`
+	NormalizedPath  string                 `json:"-"`
+	DirectIDs       []providers.ProviderID `json:"direct_ids"`
+	SeriesIDs       []providers.ProviderID `json:"series_ids"`
 	ScannedAt       time.Time              `json:"scanned_at"`
 	CanonicalID     string                 `json:"canonical_id,omitempty"`
 	MatchStatus     MatchStatus            `json:"match_status"`
@@ -53,7 +83,7 @@ type ManualLink struct {
 }
 
 type Decision struct {
-	SourceItemID string
+	ServerItemID string
 	CanonicalID  string
 	Status       MatchStatus
 	Reason       string
@@ -61,14 +91,13 @@ type Decision struct {
 
 type Candidate struct {
 	ID       string      `json:"id"`
-	PersonID string      `json:"person_id"`
-	LeftID   string      `json:"left_source_item_id"`
-	RightID  string      `json:"right_source_item_id"`
+	LeftID   string      `json:"left_server_item_id"`
+	RightID  string      `json:"right_server_item_id"`
 	Status   MatchStatus `json:"status"`
 	Reason   string      `json:"reason"`
 	Evidence string      `json:"evidence"`
-	Left     *SourceItem `json:"left,omitempty"`
-	Right    *SourceItem `json:"right,omitempty"`
+	Left     *ServerItem `json:"left,omitempty"`
+	Right    *ServerItem `json:"right,omitempty"`
 }
 
 type MatchResult struct {
@@ -77,18 +106,137 @@ type MatchResult struct {
 }
 
 type Summary struct {
-	Items      int       `json:"items"`
-	Matched    int       `json:"matched"`
-	Suggested  int       `json:"suggested"`
-	Conflicts  int       `json:"conflicts"`
-	Unmatched  int       `json:"unmatched"`
-	LastScanAt time.Time `json:"last_scan_at,omitempty"`
+	Items         int       `json:"items"`
+	Copies        int       `json:"copies"`
+	Matched       int       `json:"matched"`
+	MatchedCopies int       `json:"matched_copies"`
+	Suggested     int       `json:"suggested"`
+	Conflicts     int       `json:"conflicts"`
+	Unmatched     int       `json:"unmatched"`
+	LastScanAt    time.Time `json:"last_scan_at"`
+}
+
+type MediaGroup struct {
+	CanonicalID   string              `json:"canonical_id"`
+	MediaType     providers.MediaType `json:"media_type"`
+	Title         string              `json:"title"`
+	Year          int                 `json:"year,omitempty,omitzero"`
+	SeriesTitle   string              `json:"series_title,omitempty"`
+	SeasonNumber  int                 `json:"season_number,omitempty,omitzero"`
+	EpisodeNumber int                 `json:"episode_number,omitempty,omitzero"`
+	Status        MatchStatus         `json:"status"`
+	Copies        []ServerItem        `json:"copies"`
+}
+
+type ScanIssue struct {
+	ConnectionID   string `json:"connection_id"`
+	ConnectionName string `json:"connection_name"`
+	AccountID      string `json:"account_id"`
+	AccountName    string `json:"account_name"`
+	LibraryID      string `json:"library_id,omitempty"`
+	LibraryName    string `json:"library_name,omitempty"`
+	Message        string `json:"message"`
 }
 
 type View struct {
+	Summary    Summary       `json:"summary"`
+	Items      []AccountItem `json:"items"`
+	Candidates []Candidate   `json:"candidates"`
+	Issues     []ScanIssue   `json:"issues,omitempty"`
+}
+
+const (
+	DefaultPageSize = 50
+	MaximumPageSize = 200
+)
+
+type PageView string
+
+const (
+	PageViewAll       PageView = "all"
+	PageViewReview    PageView = "review"
+	PageViewConflict  PageView = "conflict"
+	PageViewSuggested PageView = "suggested"
+	PageViewUnmatched PageView = "unmatched"
+	PageViewMatched   PageView = "matched"
+)
+
+type PageRequest struct {
+	Offset    int
+	Limit     int
+	View      PageView
+	MediaType providers.MediaType
+	Query     string
+}
+
+type LookupRequest struct {
+	SourceIDs    []string
+	CanonicalIDs []string
+}
+
+func (request PageRequest) Normalize() PageRequest {
+	request.Query = strings.TrimSpace(request.Query)
+	if request.Offset < 0 {
+		request.Offset = 0
+	}
+	if request.Limit <= 0 {
+		request.Limit = DefaultPageSize
+	}
+	if request.Limit > MaximumPageSize {
+		request.Limit = MaximumPageSize
+	}
+	if request.View == "" {
+		request.View = PageViewAll
+	}
+	return request
+}
+
+func (view PageView) Valid() bool {
+	switch view {
+	case "", PageViewAll, PageViewReview, PageViewConflict, PageViewSuggested, PageViewUnmatched, PageViewMatched:
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidMediaType(mediaType providers.MediaType) bool {
+	return mediaType == "" || mediaType == providers.MediaMovie || mediaType == providers.MediaEpisode
+}
+
+type Pagination struct {
+	Offset int `json:"offset"`
+	Limit  int `json:"limit"`
+	Total  int `json:"total"`
+}
+
+type ScanStatus struct {
+	State       string     `json:"state"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	Error       string     `json:"error,omitempty"`
+}
+
+type Page struct {
 	Summary    Summary      `json:"summary"`
-	Items      []SourceItem `json:"items"`
+	Items      []ServerItem `json:"items"`
+	Groups     []MediaGroup `json:"groups"`
 	Candidates []Candidate  `json:"candidates"`
+	Issues     []ScanIssue  `json:"issues,omitempty"`
+	Pagination Pagination   `json:"pagination"`
+	Scan       ScanStatus   `json:"scan"`
+}
+
+func (view View) Available(item AccountItem) bool {
+	for _, issue := range view.Issues {
+		if issue.AccountID != item.RemoteAccountID {
+			continue
+		}
+		if issue.LibraryID == "" || issue.LibraryID == item.LibraryID {
+			return false
+		}
+	}
+	return true
 }
 
 func orderedPair(left, right string) (string, string) {

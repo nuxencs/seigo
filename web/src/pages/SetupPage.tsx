@@ -26,8 +26,8 @@ export function SetupPage({ onComplete }: SetupPageProps) {
 
   return (
     <AuthLayout
-      title="Create the Operator account"
-      description="This is the only account that can configure seigo. You can map many media-server users after sign-in."
+      title="Create administrator"
+      description="This account manages seigo. You can link several media-server users after setup."
     >
       <CredentialsForm action="Create account" busy={busy} confirmPassword error={error} onSubmit={setup} />
     </AuthLayout>

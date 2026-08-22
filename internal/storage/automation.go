@@ -85,10 +85,28 @@ func (store *Store) CompleteAutomationRun(ctx context.Context, run automation.Ru
 }
 
 func (store *Store) ListAutomationRuns(ctx context.Context, limit int) ([]automation.Run, error) {
-	query, args, err := store.builder.Select(
+	builder := store.automationRunSelect().OrderBy("started_at_unix DESC", "id DESC").Limit(uint64(limit))
+	return store.listAutomationRuns(ctx, builder)
+}
+
+func (store *Store) ListAutomationRunsByState(ctx context.Context, states []string, limit int) ([]automation.Run, error) {
+	if len(states) == 0 || limit <= 0 {
+		return []automation.Run{}, nil
+	}
+	builder := store.automationRunSelect().Where(sq.Eq{"state": states}).
+		OrderBy("started_at_unix DESC", "id DESC").Limit(uint64(limit))
+	return store.listAutomationRuns(ctx, builder)
+}
+
+func (store *Store) automationRunSelect() sq.SelectBuilder {
+	return store.builder.Select(
 		"id", "trigger_kind", "state", "started_at_unix", "completed_at_unix",
 		"observed_count", "write_count", "active_count", "failed_count", "conflict_count", "error_message",
-	).From("sync_runs").OrderBy("started_at_unix DESC", "id DESC").Limit(uint64(limit)).ToSql()
+	).From("sync_runs")
+}
+
+func (store *Store) listAutomationRuns(ctx context.Context, builder sq.SelectBuilder) ([]automation.Run, error) {
+	query, args, err := builder.ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build automation runs query: %w", err)
 	}
@@ -196,4 +214,42 @@ func (store *Store) ListWebhookCredentials(ctx context.Context) ([]automation.We
 		credentials = append(credentials, credential)
 	}
 	return credentials, rows.Err()
+}
+
+func (store *Store) NotificationSettings(ctx context.Context) (automation.NotificationSettings, error) {
+	query, args, err := store.builder.Select(
+		"enabled", "encrypted_webhook_url", "failure_threshold", "updated_at_unix",
+	).From("notification_settings").Where(sq.Eq{"id": 1}).ToSql()
+	if err != nil {
+		return automation.NotificationSettings{}, fmt.Errorf("build notification settings query: %w", err)
+	}
+	var settings automation.NotificationSettings
+	var encryptedURL []byte
+	var updatedAt int64
+	if err := store.db.QueryRowContext(ctx, query, args...).Scan(
+		&settings.Enabled, &encryptedURL, &settings.FailureThreshold, &updatedAt,
+	); err != nil {
+		return automation.NotificationSettings{}, fmt.Errorf("query notification settings: %w", err)
+	}
+	settings.EncryptedWebhookURL = encryptedURL
+	if updatedAt > 0 {
+		settings.UpdatedAt = time.Unix(updatedAt, 0).UTC()
+	}
+	return settings, nil
+}
+
+func (store *Store) SaveNotificationSettings(ctx context.Context, settings automation.NotificationSettings) error {
+	query, args, err := store.builder.Update("notification_settings").
+		Set("enabled", settings.Enabled).
+		Set("encrypted_webhook_url", nullableBytes(settings.EncryptedWebhookURL)).
+		Set("failure_threshold", settings.FailureThreshold).
+		Set("updated_at_unix", settings.UpdatedAt.Unix()).
+		Where(sq.Eq{"id": 1}).ToSql()
+	if err != nil {
+		return fmt.Errorf("build notification settings update: %w", err)
+	}
+	if _, err := store.db.ExecContext(ctx, query, args...); err != nil {
+		return fmt.Errorf("update notification settings: %w", err)
+	}
+	return nil
 }

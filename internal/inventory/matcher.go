@@ -11,8 +11,8 @@ import (
 	"github.com/nuxencs/seigo/internal/providers"
 )
 
-func Match(items []SourceItem, manual []ManualLink, pathMatching bool) MatchResult {
-	ordered := append([]SourceItem(nil), items...)
+func Match(items []ServerItem, manual []ManualLink, pathMatching bool) MatchResult {
+	ordered := append([]ServerItem(nil), items...)
 	sort.Slice(ordered, func(left, right int) bool { return ordered[left].ID < ordered[right].ID })
 	index := make(map[string]int, len(ordered))
 	parents := make([]int, len(ordered))
@@ -53,45 +53,47 @@ func Match(items []SourceItem, manual []ManualLink, pathMatching bool) MatchResu
 	candidates := make([]Candidate, 0)
 	statuses := make(map[string]MatchStatus)
 	reasons := make(map[string]string)
-	for left := range ordered {
-		for right := left + 1; right < len(ordered); right++ {
-			a, b := ordered[left], ordered[right]
-			if a.PersonID != b.PersonID || a.RemoteAccountID == b.RemoteAccountID || a.MediaType != b.MediaType {
-				continue
+	for _, pair := range plausiblePairs(ordered, pathMatching) {
+		left, right := pair.left, pair.right
+		a, b := ordered[left], ordered[right]
+		if find(left) == find(right) && (manualMembers[a.ID] || manualMembers[b.ID]) {
+			continue
+		}
+		pathMatch := pathMatching && a.NormalizedPath != "" && a.NormalizedPath == b.NormalizedPath
+		if pathMatch && sameStorageGroup(a, b) {
+			union(left, right)
+			reason := "Exact path within shared storage group"
+			reasons[a.ID], reasons[b.ID] = reason, reason
+			continue
+		}
+		titleMatch := titleIdentity(a, b)
+		strongMatch, strongReason := exactStrongIdentity(a, b)
+		conflict, conflictEvidence := strongConflict(a, b)
+		if strongMatch && !conflict {
+			union(left, right)
+			reasons[a.ID], reasons[b.ID] = strongReason, strongReason
+			continue
+		}
+		if conflict && (strongMatch || pathMatch || titleMatch) {
+			candidate := newCandidate(a, b, MatchConflict, "Strong provider IDs disagree", conflictEvidence)
+			candidates = append(candidates, candidate)
+			statuses[a.ID], statuses[b.ID] = MatchConflict, MatchConflict
+			continue
+		}
+		if pathMatch {
+			union(left, right)
+			reason := "Exact normalized media path"
+			reasons[a.ID], reasons[b.ID] = reason, reason
+			continue
+		}
+		if titleMatch {
+			candidate := newCandidate(a, b, MatchSuggested, "Title and year require Operator review", titleEvidence(a))
+			candidates = append(candidates, candidate)
+			if statuses[a.ID] != MatchConflict {
+				statuses[a.ID] = MatchSuggested
 			}
-			if find(left) == find(right) && (manualMembers[a.ID] || manualMembers[b.ID]) {
-				continue
-			}
-			strongMatch, strongReason := exactStrongIdentity(a, b)
-			conflict, conflictEvidence := strongConflict(a, b)
-			if strongMatch && !conflict {
-				union(left, right)
-				reasons[a.ID], reasons[b.ID] = strongReason, strongReason
-				continue
-			}
-			pathMatch := pathMatching && a.NormalizedPath != "" && a.NormalizedPath == b.NormalizedPath
-			titleMatch := titleIdentity(a, b)
-			if conflict && (strongMatch || pathMatch || titleMatch) {
-				candidate := newCandidate(a, b, MatchConflict, "Strong provider IDs disagree", conflictEvidence)
-				candidates = append(candidates, candidate)
-				statuses[a.ID], statuses[b.ID] = MatchConflict, MatchConflict
-				continue
-			}
-			if pathMatch {
-				union(left, right)
-				reason := "Exact normalized media path"
-				reasons[a.ID], reasons[b.ID] = reason, reason
-				continue
-			}
-			if titleMatch {
-				candidate := newCandidate(a, b, MatchSuggested, "Title and year require Operator review", titleEvidence(a))
-				candidates = append(candidates, candidate)
-				if statuses[a.ID] != MatchConflict {
-					statuses[a.ID] = MatchSuggested
-				}
-				if statuses[b.ID] != MatchConflict {
-					statuses[b.ID] = MatchSuggested
-				}
+			if statuses[b.ID] != MatchConflict {
+				statuses[b.ID] = MatchSuggested
 			}
 		}
 	}
@@ -121,7 +123,7 @@ func Match(items []SourceItem, manual []ManualLink, pathMatching bool) MatchResu
 			reason = "No exact identity evidence"
 		}
 		decisions = append(decisions, Decision{
-			SourceItemID: item.ID, CanonicalID: id.Derive("canonical-media", item.PersonID, ordered[root].ID),
+			ServerItemID: item.ID, CanonicalID: id.Derive("canonical-media", ordered[root].ID),
 			Status: status, Reason: reason,
 		})
 	}
@@ -129,7 +131,65 @@ func Match(items []SourceItem, manual []ManualLink, pathMatching bool) MatchResu
 	return MatchResult{Decisions: decisions, Candidates: candidates}
 }
 
-func exactStrongIdentity(left, right SourceItem) (bool, string) {
+type itemPair struct {
+	left  int
+	right int
+}
+
+func plausiblePairs(items []ServerItem, pathMatching bool) []itemPair {
+	buckets := make(map[string][]int)
+	for index, item := range items {
+		keys := make(map[string]bool)
+		identityIDs := item.DirectIDs
+		coordinate := ""
+		if item.MediaType == providers.MediaEpisode {
+			coordinate = fmt.Sprintf("\x00%d\x00%d", item.SeasonNumber, item.EpisodeNumber)
+			identityIDs = item.SeriesIDs
+		}
+		for _, providerID := range identityIDs {
+			keys["identity\x00"+string(item.MediaType)+"\x00"+providerID.Namespace+"\x00"+providerID.Value+coordinate] = true
+		}
+		if pathMatching && item.NormalizedPath != "" {
+			keys["path\x00"+string(item.MediaType)+"\x00"+item.NormalizedPath] = true
+		}
+		if item.NormalizedTitle != "" && item.Year != 0 {
+			titleKey := "title\x00" + string(item.MediaType) + "\x00" + item.NormalizedTitle + fmt.Sprintf("\x00%d", item.Year)
+			if item.MediaType == providers.MediaEpisode {
+				titleKey += "\x00" + normalizeTitle(item.SeriesTitle) + coordinate
+			}
+			keys[titleKey] = true
+		}
+		for key := range keys {
+			buckets[key] = append(buckets[key], index)
+		}
+	}
+
+	pairSet := make(map[itemPair]bool)
+	for _, positions := range buckets {
+		for left := range positions {
+			for right := left + 1; right < len(positions); right++ {
+				leftIndex, rightIndex := positions[left], positions[right]
+				if items[leftIndex].ConnectionID == items[rightIndex].ConnectionID || items[leftIndex].MediaType != items[rightIndex].MediaType {
+					continue
+				}
+				pairSet[itemPair{left: leftIndex, right: rightIndex}] = true
+			}
+		}
+	}
+	pairs := make([]itemPair, 0, len(pairSet))
+	for pair := range pairSet {
+		pairs = append(pairs, pair)
+	}
+	sort.Slice(pairs, func(left, right int) bool {
+		if pairs[left].left != pairs[right].left {
+			return pairs[left].left < pairs[right].left
+		}
+		return pairs[left].right < pairs[right].right
+	})
+	return pairs
+}
+
+func exactStrongIdentity(left, right ServerItem) (bool, string) {
 	if left.MediaType == providers.MediaEpisode {
 		if left.SeasonNumber != right.SeasonNumber || left.EpisodeNumber != right.EpisodeNumber {
 			return false, ""
@@ -145,14 +205,25 @@ func exactStrongIdentity(left, right SourceItem) (bool, string) {
 	return false, ""
 }
 
-func strongConflict(left, right SourceItem) (bool, string) {
+func strongConflict(left, right ServerItem) (bool, string) {
 	leftIDs, rightIDs := left.DirectIDs, right.DirectIDs
 	if left.MediaType == providers.MediaEpisode {
 		leftIDs, rightIDs = left.SeriesIDs, right.SeriesIDs
 	}
+	return strongConflictFor(leftIDs, rightIDs)
+}
+
+func strongConflictFor(leftIDs, rightIDs []providers.ProviderID) (bool, string) {
 	leftByNamespace := idSets(leftIDs)
 	rightByNamespace := idSets(rightIDs)
-	for namespace, leftValues := range leftByNamespace {
+	namespaces := make([]string, 0, len(leftByNamespace))
+	for namespace := range leftByNamespace {
+		namespaces = append(namespaces, namespace)
+	}
+	sort.Strings(namespaces)
+	conflicts := make([]string, 0)
+	for _, namespace := range namespaces {
+		leftValues := leftByNamespace[namespace]
 		rightValues, ok := rightByNamespace[namespace]
 		if !ok {
 			continue
@@ -165,10 +236,15 @@ func strongConflict(left, right SourceItem) (bool, string) {
 			}
 		}
 		if !shared {
-			return true, fmt.Sprintf("%s values differ", strings.ToUpper(namespace))
+			conflicts = append(conflicts, fmt.Sprintf("%s values differ", strings.ToUpper(namespace)))
 		}
 	}
-	return false, ""
+	return len(conflicts) > 0, strings.Join(conflicts, "; ")
+}
+
+func sameStorageGroup(left, right ServerItem) bool {
+	leftGroup := strings.TrimSpace(left.StorageGroup)
+	return leftGroup != "" && strings.EqualFold(leftGroup, strings.TrimSpace(right.StorageGroup))
 }
 
 func sharedID(left, right []providers.ProviderID) bool {
@@ -195,7 +271,7 @@ func idSets(values []providers.ProviderID) map[string]map[string]bool {
 	return result
 }
 
-func titleIdentity(left, right SourceItem) bool {
+func titleIdentity(left, right ServerItem) bool {
 	if left.NormalizedTitle == "" || left.NormalizedTitle != right.NormalizedTitle || left.Year == 0 || left.Year != right.Year {
 		return false
 	}
@@ -206,16 +282,16 @@ func titleIdentity(left, right SourceItem) bool {
 	return true
 }
 
-func titleEvidence(item SourceItem) string {
+func titleEvidence(item ServerItem) string {
 	if item.MediaType == providers.MediaEpisode {
 		return fmt.Sprintf("%s (%d), S%02dE%02d", item.SeriesTitle, item.Year, item.SeasonNumber, item.EpisodeNumber)
 	}
 	return fmt.Sprintf("%s (%d)", item.Title, item.Year)
 }
 
-func newCandidate(left, right SourceItem, status MatchStatus, reason, evidence string) Candidate {
+func newCandidate(left, right ServerItem, status MatchStatus, reason, evidence string) Candidate {
 	leftID, rightID := orderedPair(left.ID, right.ID)
-	return Candidate{ID: id.Derive("match-candidate", leftID, rightID), PersonID: left.PersonID, LeftID: leftID, RightID: rightID, Status: status, Reason: reason, Evidence: evidence}
+	return Candidate{ID: id.Derive("match-candidate", leftID, rightID), LeftID: leftID, RightID: rightID, Status: status, Reason: reason, Evidence: evidence}
 }
 
 func normalizeTitle(value string) string {

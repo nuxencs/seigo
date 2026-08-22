@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sort"
@@ -14,78 +15,138 @@ import (
 )
 
 type activityItem struct {
-	ID       string    `json:"id"`
-	Kind     string    `json:"kind"`
-	State    string    `json:"state"`
-	Title    string    `json:"title"`
-	Detail   string    `json:"detail"`
-	At       time.Time `json:"at"`
-	PersonID string    `json:"person_id,omitempty"`
+	ID          string    `json:"id"`
+	Kind        string    `json:"kind"`
+	State       string    `json:"state"`
+	Title       string    `json:"title"`
+	Detail      string    `json:"detail"`
+	Diagnostic  string    `json:"diagnostic,omitempty"`
+	At          time.Time `json:"at"`
+	PersonID    string    `json:"person_id,omitempty"`
+	sourceID    string
+	canonicalID string
+	titleSuffix string
+}
+
+const (
+	defaultActivityPageSize = 50
+	maximumActivityPageSize = 200
+)
+
+type activityQuery struct {
+	Kind   string
+	Offset int
+	Limit  int
+}
+
+type activityPagination struct {
+	Offset  int  `json:"offset"`
+	Limit   int  `json:"limit"`
+	Total   int  `json:"total"`
+	HasMore bool `json:"has_more"`
+}
+
+type activityPage struct {
+	Items      []activityItem     `json:"activity"`
+	Pagination activityPagination `json:"pagination"`
 }
 
 func (server *Server) activity(writer http.ResponseWriter, request *http.Request) {
-	items, err := server.activityFeed(request, 200)
+	offset, err := nonNegativeQueryInt(request, "offset", 0)
+	if err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_pagination", "offset must be a non-negative integer")
+		return
+	}
+	limit, err := nonNegativeQueryInt(request, "limit", defaultActivityPageSize)
+	if err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_pagination", err.Error())
+		return
+	}
+	if limit <= 0 {
+		limit = defaultActivityPageSize
+	}
+	if limit > maximumActivityPageSize {
+		limit = maximumActivityPageSize
+	}
+	kind := request.URL.Query().Get("kind")
+	if kind == "" {
+		kind = "all"
+	}
+	if kind != "all" && kind != "playback" && kind != "conflict" && kind != "run" {
+		writeProblem(writer, http.StatusBadRequest, "invalid_activity_filter", "kind must be all, playback, conflict, or run")
+		return
+	}
+	page, err := server.activityFeed(request, activityQuery{Kind: kind, Offset: offset, Limit: limit})
 	if err != nil {
 		server.internalError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"activity": items})
+	writeJSON(writer, http.StatusOK, page)
 }
 
-func (server *Server) activityFeed(request *http.Request, limit int) ([]activityItem, error) {
+func (server *Server) activityFeed(request *http.Request, query activityQuery) (activityPage, error) {
 	ctx := request.Context()
-	inventoryView := inventory.View{}
-	if server.inventory != nil {
-		view, err := server.inventory.View(ctx)
+	total := 0
+	if server.store != nil {
+		var err error
+		total, err = server.store.ActivityCount(ctx, query.Kind)
 		if err != nil {
-			return nil, err
+			return activityPage{}, err
 		}
-		inventoryView = view
+		if total == 0 {
+			return paginateActivity(nil, query, 0), nil
+		}
+	}
+	fetchLimit := query.Offset + query.Limit + 1
+	includePlayback := query.Kind == "all" || query.Kind == "playback"
+	includeConflicts := query.Kind == "all" || query.Kind == "conflict"
+	includeRuns := query.Kind == "all" || query.Kind == "run" || query.Kind == "conflict"
+	inventoryConflicts := []inventory.Candidate{}
+	if includeConflicts && server.inventory != nil {
+		items, err := server.inventory.RecentConflicts(ctx, fetchLimit)
+		if err != nil {
+			return activityPage{}, err
+		}
+		inventoryConflicts = items
 	}
 	peopleList := []people.Person{}
-	if server.people != nil {
+	if (includePlayback || includeConflicts) && server.people != nil {
 		items, err := server.people.List(ctx)
 		if err != nil {
-			return nil, err
+			return activityPage{}, err
 		}
 		peopleList = items
 	}
 	syncView := syncdomain.View{}
-	if server.sync != nil {
-		view, err := server.sync.View(ctx)
+	if (includePlayback || includeConflicts) && server.sync != nil {
+		view, err := server.sync.RecentActivity(ctx, fetchLimit)
 		if err != nil {
-			return nil, err
+			return activityPage{}, err
 		}
 		syncView = view
 	}
-	automationView := automation.View{}
-	if server.automation != nil {
-		view, err := server.automation.View(ctx)
-		if err != nil {
-			return nil, err
+	automationRuns := []automation.Run{}
+	if includeRuns && server.automation != nil {
+		var runs []automation.Run
+		var err error
+		if query.Kind == "conflict" {
+			runs, err = server.automation.RecentProblemRuns(ctx, fetchLimit)
+		} else {
+			runs, err = server.automation.RecentRuns(ctx, fetchLimit)
 		}
-		automationView = view
+		if err != nil {
+			return activityPage{}, err
+		}
+		automationRuns = runs
 	}
 
-	titleBySource := make(map[string]string, len(inventoryView.Items))
-	titleByCanonical := make(map[string]string, len(inventoryView.Items))
-	for _, item := range inventoryView.Items {
-		title := item.Title
-		if item.MediaType == "episode" && item.SeriesTitle != "" {
-			title = fmt.Sprintf("%s S%02dE%02d", item.SeriesTitle, item.SeasonNumber, item.EpisodeNumber)
-		}
-		titleBySource[item.ID] = title
-		if item.CanonicalID != "" {
-			titleByCanonical[item.CanonicalID] = title
-		}
-	}
 	personByID := make(map[string]string, len(peopleList))
 	for _, person := range peopleList {
 		personByID[person.ID] = person.Name
 	}
 
-	items := make([]activityItem, 0, len(syncView.Observations)+len(syncView.Conflicts)+len(inventoryView.Candidates)+len(automationView.Runs))
-	for _, candidate := range inventoryView.Candidates {
+	items := make([]activityItem, 0, len(syncView.Observations)+len(syncView.Conflicts)+len(inventoryConflicts)+len(automationRuns))
+	for _, candidate := range inventoryConflicts {
 		if candidate.Status != inventory.MatchConflict || candidate.Left == nil || candidate.Right == nil {
 			continue
 		}
@@ -98,53 +159,138 @@ func (server *Server) activityFeed(request *http.Request, limit int) ([]activity
 			title = fmt.Sprintf("%s S%02dE%02d", candidate.Left.SeriesTitle, candidate.Left.SeasonNumber, candidate.Left.EpisodeNumber)
 		}
 		items = append(items, activityItem{
-			ID: candidate.ID, Kind: "conflict", State: "blocked", Title: title + " identity is blocked",
-			Detail: strings.Join(nonEmptyStrings(personByID[candidate.PersonID], candidate.Reason), " · "),
-			At:     at, PersonID: candidate.PersonID,
+			ID: candidate.ID, Kind: "conflict", State: "blocked", Title: title + " needs a match",
+			Detail: candidate.Reason,
+			At:     at,
 		})
 	}
-	for _, observation := range syncView.Observations {
-		title := firstActivityLabel(titleBySource[observation.SourceItemID], titleByCanonical[observation.CanonicalID], "Matched media")
-		verb := "observed as"
-		state := "observation"
-		if observation.EventKind == "outbound" {
-			verb = "written as"
-			state = "write"
+	if includePlayback {
+		for _, observation := range syncView.Observations {
+			verb := "is"
+			state := "observation"
+			if observation.EventKind == "outbound" {
+				verb = "was synced as"
+				state = "write"
+			}
+			detail := strings.Join(nonEmptyStrings(personByID[observation.PersonID], string(observation.ProviderKind), observation.Provenance), " · ")
+			items = append(items, activityItem{
+				ID: observation.ID, Kind: "playback", State: state,
+				Title:  "Matched media " + verb + " " + strings.ReplaceAll(string(observation.Playback.Status), "_", " "),
+				Detail: detail, At: observation.ObservedAt, PersonID: observation.PersonID,
+				sourceID: observation.AccountItemID, canonicalID: observation.CanonicalID,
+				titleSuffix: " " + verb + " " + strings.ReplaceAll(string(observation.Playback.Status), "_", " "),
+			})
 		}
-		detail := strings.Join(nonEmptyStrings(personByID[observation.PersonID], string(observation.ProviderKind), observation.Provenance), " · ")
-		items = append(items, activityItem{
-			ID: observation.ID, Kind: "playback", State: state,
-			Title:  title + " " + verb + " " + strings.ReplaceAll(string(observation.Playback.Status), "_", " "),
-			Detail: detail, At: observation.ObservedAt, PersonID: observation.PersonID,
-		})
 	}
-	for _, conflict := range syncView.Conflicts {
-		if conflict.Status != "open" {
+	if includeConflicts {
+		for _, conflict := range syncView.Conflicts {
+			if conflict.Status != "open" {
+				continue
+			}
+			items = append(items, activityItem{
+				ID: conflict.ID, Kind: "conflict", State: "blocked", Title: "Matched media needs a decision",
+				Detail: strings.Join(nonEmptyStrings(personByID[conflict.PersonID], conflict.Reason), " · "),
+				At:     conflict.CreatedAt, PersonID: conflict.PersonID, canonicalID: conflict.CanonicalID,
+				titleSuffix: " needs a decision",
+			})
+		}
+	}
+	if includeRuns {
+		for _, run := range automationRuns {
+			if query.Kind == "conflict" && run.State != "degraded" && run.State != "failed" {
+				continue
+			}
+			detail := fmt.Sprintf("%s, %s needing attention", activityCount(run.Writes, "change"), activityCount(run.Conflicts, "item"))
+			diagnostic := ""
+			if run.ErrorMessage != "" {
+				detail = "Some servers could not be synchronized. seigo will retry automatically."
+				diagnostic = run.ErrorMessage
+			}
+			items = append(items, activityItem{
+				ID: run.ID, Kind: "run", State: run.State,
+				Title:  "Sync check " + strings.ReplaceAll(run.State, "_", " "),
+				Detail: detail, Diagnostic: diagnostic, At: run.StartedAt,
+			})
+		}
+	}
+	sort.Slice(items, func(left, right int) bool {
+		if items[left].At.Equal(items[right].At) {
+			return items[left].Kind+items[left].ID > items[right].Kind+items[right].ID
+		}
+		return items[left].At.After(items[right].At)
+	})
+	if server.store == nil {
+		total = len(items)
+	}
+	page := paginateActivity(items, query, total)
+	if err := server.enrichActivityTitles(ctx, &page); err != nil {
+		return activityPage{}, err
+	}
+	return page, nil
+}
+
+func (server *Server) enrichActivityTitles(ctx context.Context, page *activityPage) error {
+	if server.inventory == nil || len(page.Items) == 0 {
+		return nil
+	}
+	lookup := inventory.LookupRequest{}
+	for _, item := range page.Items {
+		if item.sourceID != "" {
+			lookup.SourceIDs = append(lookup.SourceIDs, item.sourceID)
+		}
+		if item.canonicalID != "" {
+			lookup.CanonicalIDs = append(lookup.CanonicalIDs, item.canonicalID)
+		}
+	}
+	if len(lookup.SourceIDs) == 0 && len(lookup.CanonicalIDs) == 0 {
+		return nil
+	}
+	inventoryItems, err := server.inventory.Lookup(ctx, lookup)
+	if err != nil {
+		return err
+	}
+	titleBySource := make(map[string]string, len(inventoryItems))
+	titleByCanonical := make(map[string]string, len(inventoryItems))
+	for _, item := range inventoryItems {
+		title := item.Title
+		if item.MediaType == "episode" && item.SeriesTitle != "" {
+			title = fmt.Sprintf("%s S%02dE%02d", item.SeriesTitle, item.SeasonNumber, item.EpisodeNumber)
+		}
+		titleBySource[item.ID] = title
+		if item.CanonicalID != "" {
+			titleByCanonical[item.CanonicalID] = title
+		}
+	}
+	for index := range page.Items {
+		item := &page.Items[index]
+		if item.titleSuffix == "" {
 			continue
 		}
-		title := firstActivityLabel(titleByCanonical[conflict.CanonicalID], "Matched media")
-		items = append(items, activityItem{
-			ID: conflict.ID, Kind: "conflict", State: "blocked", Title: title + " needs a decision",
-			Detail: strings.Join(nonEmptyStrings(personByID[conflict.PersonID], conflict.Reason), " · "),
-			At:     conflict.CreatedAt, PersonID: conflict.PersonID,
-		})
+		item.Title = firstActivityLabel(titleBySource[item.sourceID], titleByCanonical[item.canonicalID], "Matched media") + item.titleSuffix
 	}
-	for _, run := range automationView.Runs {
-		detail := fmt.Sprintf("%d writes · %d conflicts", run.Writes, run.Conflicts)
-		if run.ErrorMessage != "" {
-			detail = run.ErrorMessage
-		}
-		items = append(items, activityItem{
-			ID: run.ID, Kind: "run", State: run.State,
-			Title:  strings.ReplaceAll(string(run.Trigger), "_", " ") + " synchronization " + run.State,
-			Detail: detail, At: run.StartedAt,
-		})
+	return nil
+}
+
+func activityCount(count int, singular string) string {
+	label := singular
+	if count != 1 {
+		label += "s"
 	}
-	sort.Slice(items, func(left, right int) bool { return items[left].At.After(items[right].At) })
-	if len(items) > limit {
-		items = items[:limit]
+	return fmt.Sprintf("%d %s", count, label)
+}
+
+func paginateActivity(items []activityItem, query activityQuery, total int) activityPage {
+	page := activityPage{
+		Items:      []activityItem{},
+		Pagination: activityPagination{Offset: query.Offset, Limit: query.Limit, Total: total},
 	}
-	return items, nil
+	if query.Offset >= len(items) {
+		return page
+	}
+	end := min(query.Offset+query.Limit, len(items))
+	page.Items = items[query.Offset:end]
+	page.Pagination.HasMore = query.Offset+len(page.Items) < total
+	return page
 }
 
 func firstActivityLabel(values ...string) string {

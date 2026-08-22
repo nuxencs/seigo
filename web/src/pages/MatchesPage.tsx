@@ -1,158 +1,245 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, Film, RefreshCw, ScanSearch, ShieldAlert, Tv2 } from "lucide-react";
-import { Link } from "react-router-dom";
-import { AppShell } from "../components/AppShell";
-import { api, type InventoryView, type MatchCandidate, type SourceItem } from "../lib/api";
-
-type MatchesPageProps = { username: string; onLogout: () => void };
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { AlertTriangle, Check, CheckCircle2, CircleOff, Film, Library, Lightbulb, ScanSearch, Search, Tv2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { MatchDetailDialog } from "../components/MatchDetailDialog";
+import { LoadingSkeleton, MatchTableSkeletonRows } from "../components/LoadingSkeleton";
+import { MotionPage } from "../components/MotionPage";
+import { PaginationBar } from "../components/PaginationBar";
+import { StatefulButton } from "../components/StatefulButton";
+import { WorkingIcon } from "../components/WorkingIcon";
+import {
+  api,
+  type InventoryMediaType,
+  type InventoryPageView,
+  type InventoryScanStatus,
+  type InventoryView,
+  type MatchCandidate,
+  type MediaGroup,
+  type ServerItem,
+} from "../lib/api";
+import { displayMediaTitle, identityLabel, plainMatchStatus } from "../lib/match-presentation";
+import { refreshAfterInventoryScan, withInventoryScanStatus } from "../lib/inventory-cache";
+import { paginationRangeLabel } from "../lib/pagination";
+import { useToast } from "../lib/toast-context";
+import { matchesRoute } from "../router";
 
 const emptyView: InventoryView = {
-  summary: { items: 0, matched: 0, suggested: 0, conflicts: 0, unmatched: 0 },
-  items: [],
-  candidates: [],
+  summary: { items: 0, copies: 0, matched: 0, matched_copies: 0, suggested: 0, conflicts: 0, unmatched: 0 },
+  items: [], groups: [], candidates: [], pagination: { offset: 0, limit: 50, total: 0 }, scan: { state: "idle" },
 };
 
-export function MatchesPage({ username, onLogout }: MatchesPageProps) {
-  const [view, setView] = useState<InventoryView>(emptyView);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+const candidateViews = new Set<InventoryPageView>(["review", "conflict", "suggested"]);
+
+export function MatchesPage() {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+  const navigate = useNavigate({ from: "/matches" });
+  const search = matchesRoute.useSearch();
+  const selectedView = search.view;
+  const mediaType = search.media;
+  const offset = (search.page - 1) * 50;
+  const [queryDraft, setQueryDraft] = useState({ source: search.query, value: search.query });
+  const queryInput = queryDraft.source === search.query ? queryDraft.value : search.query;
+  const [selectedCandidate, setSelectedCandidate] = useState<MatchCandidate | null>(null);
+  const [selectedItem, setSelectedItem] = useState<ServerItem | null>(null);
+  const [selectedGroup, setSelectedGroup] = useState<MediaGroup | null>(null);
+  const previousScanState = useRef(emptyView.scan.state);
+  const scanState = useQuery<InventoryScanStatus>({
+    queryKey: ["inventory-scan-state"],
+    queryFn: () => Promise.resolve(emptyView.scan),
+    enabled: false,
+    initialData: () => queryClient.getQueriesData<InventoryView>({ queryKey: ["inventory"] }).find(([, data]) => data)?.[1]?.scan ?? emptyView.scan,
+  });
+  const scanStatus = scanState.data;
+  const scanRequests = useMutationState({
+    filters: { mutationKey: ["inventory-scan"], status: "pending" },
+    select: () => true,
+  });
+  const inventory = useQuery({
+    queryKey: ["inventory", selectedView, mediaType, search.query, offset],
+    queryFn: ({ signal }) => api.inventory(selectedView, mediaType, search.query, offset, signal),
+    placeholderData: (previousData, previousQuery) => {
+      const previousKey = previousQuery?.queryKey;
+      return previousKey?.[1] === selectedView && previousKey?.[2] === mediaType && previousKey?.[3] === search.query ? previousData : undefined;
+    },
+    refetchInterval: (query) => query.state.data?.scan.state === "running" ? 2_000 : false,
+  });
+  const cachedView = queryClient.getQueriesData<InventoryView>({ queryKey: ["inventory"] })
+    .find(([key, data]) => key[2] === mediaType && data)?.[1];
+  const stableSummary = inventory.data?.summary ?? cachedView?.summary;
+  const view = inventory.data ?? { ...emptyView, summary: stableSummary ?? emptyView.summary, scan: scanStatus };
+  const scan = useMutation({
+    mutationKey: ["inventory-scan"],
+    mutationFn: api.scanInventory,
+    onSuccess: (status) => {
+      queryClient.setQueryData(["inventory-scan-state"], status);
+      queryClient.setQueriesData<InventoryView>({ queryKey: ["inventory"] }, (current) => withInventoryScanStatus(current, status));
+      pushToast("Library scan and matching started. You can leave this page.", { tone: "info" });
+    },
+    onError: (error) => pushToast(error.message, { tone: "error" }),
+  });
+  const approve = useMutation({
+    mutationFn: (candidate: MatchCandidate) => api.approveMatchCandidate(candidate.id),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["inventory"] });
+      pushToast("Match approved.");
+    },
+    onError: (error) => pushToast(error.message, { tone: "error" }),
+  });
 
   useEffect(() => {
-    const controller = new AbortController();
-    api.inventory(controller.signal)
-      .then(setView)
-      .catch((requestError: unknown) => {
-        if (requestError instanceof DOMException && requestError.name === "AbortError") return;
-        setError(requestError instanceof Error ? requestError.message : "Inventory could not be loaded.");
-      })
-      .finally(() => setLoading(false));
-    return () => controller.abort();
-  }, []);
+    const query = queryInput.trim();
+    if (query === search.query) return;
+    const timeout = window.setTimeout(() => {
+      void navigate({ search: (current) => ({ ...current, query, page: 1 }), replace: true });
+    }, 300);
+    return () => window.clearTimeout(timeout);
+  }, [navigate, queryInput, search.query]);
 
-  const conflicts = useMemo(() => view.candidates.filter((candidate) => candidate.status === "conflict"), [view]);
-  const suggestions = useMemo(() => view.candidates.filter((candidate) => candidate.status === "suggested"), [view]);
-  const unmatched = useMemo(() => view.items.filter((item) => item.match_status === "unmatched"), [view]);
+  useEffect(() => {
+    if (inventory.isFetching || !inventory.data) return;
+    const status = inventory.data.scan;
+    queryClient.setQueryData(["inventory-scan-state"], status);
+    queryClient.setQueriesData<InventoryView>({ queryKey: ["inventory"] }, (current) => withInventoryScanStatus(current, status));
+  }, [inventory.data, inventory.isFetching, queryClient]);
 
-  async function scan() {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const result = await api.scanInventory();
-      setView(result);
-      setNotice(`Read ${result.summary.items} source items. No playback state was written.`);
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "The inventory scan failed.");
-    } finally {
-      setBusy(false);
-      setLoading(false);
+  useEffect(() => {
+    if (previousScanState.current === "running" && scanStatus.state === "completed") {
+      void navigate({ search: (current) => ({ ...current, page: 1 }), replace: true })
+        .then(() => refreshAfterInventoryScan(queryClient));
+      pushToast(view.issues?.length
+        ? `Scan and match finished with ${view.issues.length} server ${view.issues.length === 1 ? "problem" : "problems"}.`
+        : `Scan and match finished. ${view.summary.items} items were read.`, { tone: view.issues?.length ? "warning" : "success" });
+    } else if (previousScanState.current === "running" && scanStatus.state === "failed") {
+      pushToast(scanStatus.error || "Scan and match failed.", { tone: "error" });
     }
-  }
+    previousScanState.current = scanStatus.state;
+  }, [navigate, pushToast, queryClient, scanStatus.error, scanStatus.state, view.issues?.length, view.summary.items]);
 
-  async function approve(candidate: MatchCandidate) {
-    setBusy(true);
-    setError("");
-    try {
-      const result = await api.approveMatchCandidate(candidate.id);
-      setView(result);
-      setNotice("Manual identity approved. The override will survive later inventory scans.");
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "The match could not be approved.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const scanRunning = scanStatus.state === "running";
+  const scanRequestPending = scanRequests.length > 0;
+  const busy = scanRequestPending || scanRunning || approve.isPending;
+  const error = inventory.error?.message || "";
+  const showingCandidates = candidateViews.has(selectedView);
 
-  async function logout() {
-    try { await api.logout(); } finally { onLogout(); }
-  }
+  function changeView(nextView: InventoryPageView) { void navigate({ search: (current) => ({ ...current, view: nextView, page: 1 }) }); }
+  function changeMediaType(nextMediaType: InventoryMediaType) { void navigate({ search: (current) => ({ ...current, media: nextMediaType, page: 1 }) }); }
+  function changePage(page: number) { void navigate({ resetScroll: false, search: (current) => ({ ...current, page }) }); }
 
   return (
-    <AppShell username={username} statusLabel={conflicts.length ? "Identity blocked" : "Identity guard"} statusDetail={`${conflicts.length} conflicts require review`} onLogout={logout}>
-      <main className="resource-page match-page">
-        <header className="resource-header match-header">
-          <h1>Inventory and matches</h1>
-          <div className="match-header__action"><p>Read provider metadata, compare exact evidence, and repair uncertain identities before synchronization.</p><button className="button button--primary" disabled={busy} onClick={() => void scan()} type="button"><RefreshCw aria-hidden="true" /> {busy ? "Reading servers" : "Scan inventory"}</button></div>
-        </header>
-        {(error || notice) && <div className={`page-message${error ? " page-message--error" : ""}`} role={error ? "alert" : "status"}>{error || notice}</div>}
+    <MotionPage>
+      <header className="page-header">
+        <div><h1>Matches</h1><p>Review uncertain links and inspect how media is identified across servers.</p></div>
+        <div className="page-header__actions">
+          <label className="compact-search"><span>Search</span><span className="compact-search__field"><Search aria-hidden="true" /><input maxLength={100} onChange={(event) => setQueryDraft({ source: search.query, value: event.target.value })} placeholder="Search titles" type="search" value={queryInput} /></span></label>
+          <label className="compact-filter"><span>Media</span><select onChange={(event) => changeMediaType(event.target.value as InventoryMediaType)} value={mediaType}>
+            <option value="all">All media</option><option value="movie">Movies</option><option value="episode">Episodes</option>
+          </select></label>
+          <StatefulButton
+            active={scanRunning || scanRequestPending}
+            activeContent={<><WorkingIcon active /> Scanning and matching...</>}
+            aria-busy={scanRunning || scanRequestPending}
+            className="button button--primary"
+            disabled={busy}
+            idleContent={<><WorkingIcon active={false} /> Scan and match</>}
+            onClick={() => scan.mutate()}
+            type="button"
+          />
+        </div>
+      </header>
 
-        <section className="match-tally" aria-label="Inventory status">
-          <Tally label="Source items" value={view.summary.items} />
-          <Tally label="Exact or approved" value={view.summary.matched} tone="good" />
-          <Tally label="Review suggestions" value={view.summary.suggested} tone="review" />
-          <Tally label="Blocked conflicts" value={view.summary.conflicts} tone="danger" />
-          <Tally label="Unmatched" value={view.summary.unmatched} />
+      {error && <div className="message message--error" role="alert">{error}</div>}
+
+      <section className="summary-strip summary-strip--six summary-strip--views" aria-label="Match views">
+        <Link aria-current={selectedView === "review" ? "page" : undefined} className={`summary-link--review${selectedView === "review" ? " summary-link--active" : ""}`} search={{ view: "review", media: mediaType, query: search.query, page: 1 }} to="/matches"><AlertTriangle aria-hidden="true" /><span>Needs review</span><strong>{summaryValue(stableSummary && stableSummary.suggested + stableSummary.conflicts)}</strong></Link>
+        <Link aria-current={selectedView === "conflict" ? "page" : undefined} className={`summary-link--conflict${selectedView === "conflict" ? " summary-link--active" : ""}`} search={{ view: "conflict", media: mediaType, query: search.query, page: 1 }} to="/matches"><CircleOff aria-hidden="true" /><span>Conflicts</span><strong>{summaryValue(stableSummary?.conflicts)}</strong></Link>
+        <Link aria-current={selectedView === "suggested" ? "page" : undefined} className={`summary-link--suggested${selectedView === "suggested" ? " summary-link--active" : ""}`} search={{ view: "suggested", media: mediaType, query: search.query, page: 1 }} to="/matches"><Lightbulb aria-hidden="true" /><span>Suggested</span><strong>{summaryValue(stableSummary?.suggested)}</strong></Link>
+        <Link aria-current={selectedView === "unmatched" ? "page" : undefined} className={`summary-link--unmatched${selectedView === "unmatched" ? " summary-link--active" : ""}`} search={{ view: "unmatched", media: mediaType, query: search.query, page: 1 }} to="/matches"><ScanSearch aria-hidden="true" /><span>Unmatched</span><strong>{summaryValue(stableSummary?.unmatched)}</strong></Link>
+        <Link aria-current={selectedView === "matched" ? "page" : undefined} className={`summary-link--matched${selectedView === "matched" ? " summary-link--active" : ""}`} search={{ view: "matched", media: mediaType, query: search.query, page: 1 }} title={stableSummary ? `${stableSummary.matched_copies} server items` : undefined} to="/matches"><CheckCircle2 aria-hidden="true" /><span>Matched media</span><strong>{summaryValue(stableSummary?.matched)}</strong></Link>
+        <Link aria-current={selectedView === "all" ? "page" : undefined} className={`summary-link--all${selectedView === "all" ? " summary-link--active" : ""}`} search={{ view: "all", media: mediaType, query: search.query, page: 1 }} title={stableSummary ? `${stableSummary.copies} server items` : undefined} to="/matches"><Library aria-hidden="true" /><span>All media</span><strong>{summaryValue(stableSummary?.items)}</strong></Link>
+      </section>
+
+      {view.issues?.map((issue) => <div className="message message--warning" key={`${issue.account_id}-${issue.library_id ?? "all"}`}><strong>{issue.connection_name || "Server"} could not be read.</strong> {issue.message}</div>)}
+
+      {!inventory.isPending && mediaType === "all" && view.summary.copies === 0 && <section className="panel empty-panel"><ScanSearch aria-hidden="true" /><div><h2>No media scanned yet</h2><p>Link at least two server users to a person, then scan again.</p><Link to="/people">Open people</Link></div></section>}
+      {!inventory.isPending && mediaType !== "all" && view.summary.copies === 0 && <section className="panel empty-panel"><ScanSearch aria-hidden="true" /><div><h2>No {mediaType === "movie" ? "movies" : "episodes"} found</h2><p>The last scan did not find this media type.</p></div></section>}
+
+      {showingCandidates && (inventory.isPending || view.summary.copies > 0) && (
+        <section aria-busy={inventory.isFetching} className="panel" aria-labelledby="review-title">
+          <div className="panel-heading"><h2 id="review-title">{candidateHeading(selectedView)}</h2><span>{paginationRangeLabel(view.pagination)}</span></div>
+          {inventory.isPending ? <LoadingSkeleton count={5} label="Loading matches" variant="review" /> : view.candidates.length === 0 ? (
+            <div className="empty-row empty-row--action"><span>{emptyCandidateMessage(selectedView, mediaType)}</span>{selectedView === "review" && view.summary.unmatched > 0 && <button className="button button--compact" onClick={() => changeView("unmatched")} type="button">View unmatched</button>}</div>
+          ) : <div className="review-list">{view.candidates.map((candidate) => <CandidateRow candidate={candidate} busy={busy} key={candidate.id} onApprove={(value) => approve.mutate(value)} onInspect={setSelectedCandidate} />)}</div>}
+          <PaginationBar fetching={inventory.isFetching} onPage={changePage} page={search.page} pagination={view.pagination} />
         </section>
+      )}
 
-        {!loading && view.items.length === 0 && (
-          <section className="match-empty"><ScanSearch aria-hidden="true" /><div><h2>No inventory has been scanned</h2><p>Map at least two server accounts to a Person, then read their enabled movie and TV libraries.</p><Link to="/people">Review Person mappings</Link></div></section>
-        )}
+      {!showingCandidates && (inventory.isPending || view.summary.copies > 0) && (
+        <section aria-busy={inventory.isFetching} className="panel table-panel" aria-labelledby="items-title">
+          <div className="panel-heading"><h2 id="items-title">{itemHeading(selectedView)}</h2><span>{paginationRangeLabel(view.pagination)}</span></div>
+          <InventoryResultsTable groups={view.groups} items={view.items} loading={inventory.isPending} mediaType={mediaType} onInspectGroup={setSelectedGroup} onInspectItem={setSelectedItem} view={selectedView} />
+          <PaginationBar fetching={inventory.isFetching} onPage={changePage} page={search.page} pagination={view.pagination} />
+        </section>
+      )}
 
-        {(conflicts.length > 0 || suggestions.length > 0) && (
-          <section className="evidence-queue" aria-labelledby="review-queue-title">
-            <div className="section-heading"><h2 id="review-queue-title">Evidence review</h2></div>
-            {[...conflicts, ...suggestions].map((candidate) => <CandidateRow candidate={candidate} busy={busy} key={candidate.id} onApprove={approve} />)}
-          </section>
-        )}
-
-        {view.items.length > 0 && (
-          <section className="inventory-ledger" aria-labelledby="inventory-ledger-title">
-            <div className="section-heading"><h2 id="inventory-ledger-title">Every observed media identity</h2></div>
-            <div className="inventory-table" role="table">
-              <div className="inventory-table__head" role="row"><span>Title</span><span>Source</span><span>Evidence</span><span>Decision</span></div>
-              {view.items.map((item) => <InventoryRow item={item} key={item.id} />)}
-            </div>
-          </section>
-        )}
-
-        {unmatched.length > 0 && <p className="match-footnote"><AlertTriangle aria-hidden="true" /> {unmatched.length} source items remain isolated. They cannot cause a cross-server state write.</p>}
-      </main>
-    </AppShell>
+      {selectedView === "review" && view.summary.unmatched > 0 && <p className="page-note"><AlertTriangle aria-hidden="true" /> {view.summary.unmatched} unmatched {view.summary.unmatched === 1 ? "item is" : "items are"} excluded from sync. <button className="text-button" onClick={() => changeView("unmatched")} type="button">View unmatched</button></p>}
+      <MatchDetailDialog candidate={selectedCandidate} group={selectedGroup} item={selectedItem} onClose={() => { setSelectedCandidate(null); setSelectedGroup(null); setSelectedItem(null); }} />
+    </MotionPage>
   );
 }
 
-function Tally({ label, value, tone = "neutral" }: { label: string; value: number; tone?: "neutral" | "good" | "review" | "danger" }) {
-  return <div className={`tally tally--${tone}`}><span>{label}</span><strong>{value}</strong></div>;
+function InventoryResultsTable({
+  groups, items, loading, mediaType, onInspectGroup, onInspectItem, view,
+}: {
+  groups: MediaGroup[];
+  items: ServerItem[];
+  loading: boolean;
+  mediaType: InventoryMediaType;
+  onInspectGroup: (group: MediaGroup) => void;
+  onInspectItem: (item: ServerItem) => void;
+  view: InventoryPageView;
+}) {
+  const grouped = view !== "unmatched";
+  const emptyMessage = grouped
+    ? "No media groups match these filters."
+    : `No ${mediaType === "all" ? "items" : mediaType === "movie" ? "movies" : "episodes"} match these filters.`;
+  return <div className="table-scroll"><table className={`data-table inventory-table${grouped ? " inventory-group-table" : ""}`}>
+    <colgroup><col /><col /><col /><col /></colgroup>
+    <thead><tr><th>Title</th><th>{grouped ? "Server items" : "Server"}</th><th>Match key</th><th>Status</th></tr></thead>
+    <tbody>{loading
+      ? <MatchTableSkeletonRows grouped={grouped} />
+      : grouped
+        ? groups.length > 0
+          ? groups.map((group) => <MediaGroupRow group={group} key={group.canonical_id} onInspect={onInspectGroup} />)
+          : <tr><td className="table-empty-cell" colSpan={4}>{emptyMessage}</td></tr>
+        : items.length > 0
+          ? items.map((item) => <InventoryRow item={item} key={item.id} onInspect={onInspectItem} />)
+          : <tr><td className="table-empty-cell" colSpan={4}>{emptyMessage}</td></tr>}
+    </tbody>
+  </table>{loading && <span className="sr-only" role="status">{grouped ? "Loading media groups" : "Loading unmatched media"}</span>}</div>;
 }
 
-function CandidateRow({ candidate, busy, onApprove }: { candidate: MatchCandidate; busy: boolean; onApprove: (candidate: MatchCandidate) => Promise<void> }) {
-  const conflict = candidate.status === "conflict";
-  return (
-    <article className={`candidate-row candidate-row--${candidate.status}`}>
-      <span className="candidate-row__signal">{conflict ? <ShieldAlert aria-hidden="true" /> : <ScanSearch aria-hidden="true" />}</span>
-      <div className="candidate-row__summary"><h3>{candidate.reason}</h3><p>{candidate.evidence}</p><span className={`decision-label${conflict ? " decision-label--blocked" : ""}`}>{conflict ? "Write blocked" : "Review suggested"}</span></div>
-      <SourceComparison item={candidate.left} />
-      <span className="candidate-row__join">↔</span>
-      <SourceComparison item={candidate.right} />
-      <button className="button button--compact" disabled={busy} onClick={() => void onApprove(candidate)} type="button"><Check aria-hidden="true" /> Approve identity</button>
-    </article>
-  );
+function summaryValue(value: number | undefined) { return value ?? "–"; }
+
+function candidateHeading(view: InventoryPageView) { return view === "conflict" ? "Conflicts" : view === "suggested" ? "Suggested matches" : "Needs review"; }
+function itemHeading(view: InventoryPageView) { return view === "unmatched" ? "Unmatched items" : view === "matched" ? "Matched media groups" : "All media groups"; }
+function emptyCandidateMessage(view: InventoryPageView, mediaType: InventoryMediaType) {
+  const media = mediaType === "all" ? "media" : mediaType === "movie" ? "movies" : "episodes";
+  return view === "conflict" ? `No ${media} have conflicting identities.` : view === "suggested" ? `No ${media} have suggested matches.` : `No ${media} need a match decision.`;
 }
 
-function SourceComparison({ item }: { item: SourceItem }) {
-  return <div className="source-comparison"><strong>{displayTitle(item)}</strong><span>{item.connection_name} · {item.account_name}</span><code>{identityLabel(item)}</code></div>;
+function CandidateRow({ candidate, busy, onApprove, onInspect }: { candidate: MatchCandidate; busy: boolean; onApprove: (candidate: MatchCandidate) => void; onInspect: (candidate: MatchCandidate) => void }) {
+  return <article className="review-row"><span className={`state-tag state-tag--${candidate.status}`}>{candidate.status === "conflict" ? "Conflict" : "Suggested"}</span><div><button className="detail-trigger detail-trigger--strong" onClick={() => onInspect(candidate)} type="button">{displayMediaTitle(candidate.left)}</button><small>{candidate.reason}</small></div><SourceComparison item={candidate.left} /><SourceComparison item={candidate.right} /><button className="button button--compact" disabled={busy} onClick={() => onApprove(candidate)} type="button"><Check aria-hidden="true" /> Approve</button></article>;
 }
 
-function InventoryRow({ item }: { item: SourceItem }) {
-  return (
-    <div className="inventory-table__row" role="row">
-      <div className="inventory-title">{item.media_type === "movie" ? <Film aria-hidden="true" /> : <Tv2 aria-hidden="true" />}<span><strong>{displayTitle(item)}</strong><small>{item.person_name}</small></span></div>
-      <div><strong>{item.connection_name}</strong><small>{item.account_name} · {item.provider_kind}</small></div>
-      <code>{identityLabel(item)}</code>
-      <div><span className={`decision-mark decision-mark--${item.match_status}`}>{item.match_status}</span><small>{item.match_reason}</small></div>
-    </div>
-  );
+function SourceComparison({ item }: { item: ServerItem }) { return <div className="source-cell"><strong>{item.connection_name}</strong><span>{item.provider_kind}</span><code>{identityLabel(item)}</code></div>; }
+
+function InventoryRow({ item, onInspect }: { item: ServerItem; onInspect: (item: ServerItem) => void }) {
+  return <tr><td><div className="table-title">{item.media_type === "movie" ? <Film aria-hidden="true" /> : <Tv2 aria-hidden="true" />}<span><button className="detail-trigger detail-trigger--strong" onClick={() => onInspect(item)} type="button">{displayMediaTitle(item)}</button><small>{item.provider_kind}</small></span></div></td><td><strong>{item.connection_name}</strong></td><td><code>{identityLabel(item)}</code></td><td><span className={`state-tag state-tag--${item.match_status}`}>{plainMatchStatus(item.match_status)}</span><small>{item.match_reason}</small></td></tr>;
 }
 
-function displayTitle(item: SourceItem) {
-  return item.media_type === "episode" ? `${item.series_title} · S${String(item.season_number ?? 0).padStart(2, "0")}E${String(item.episode_number ?? 0).padStart(2, "0")} · ${item.title}` : `${item.title}${item.year ? ` (${item.year})` : ""}`;
-}
-
-function identityLabel(item: SourceItem) {
-  const ids = item.media_type === "episode" ? item.series_ids : item.direct_ids;
-  if (ids.length > 0) return ids.map((value) => `${value.namespace}:${value.value}`).join(" · ");
-  if (item.path) return item.path;
-  return "No strong identity";
+function MediaGroupRow({ group, onInspect }: { group: MediaGroup; onInspect: (group: MediaGroup) => void }) {
+  const representative = group.copies[0];
+  return <tr><td><div className="table-title">{group.media_type === "movie" ? <Film aria-hidden="true" /> : <Tv2 aria-hidden="true" />}<span><button className="detail-trigger detail-trigger--strong" onClick={() => onInspect(group)} type="button">{representative ? displayMediaTitle(representative) : group.title}</button></span></div></td><td><strong>{group.copies.length}</strong><small>{group.copies.map((copy) => copy.connection_name).join(", ")}</small></td><td><code>{group.canonical_id}</code></td><td><span className={`state-tag state-tag--${group.status}`}>{plainMatchStatus(group.status)}</span></td></tr>;
 }

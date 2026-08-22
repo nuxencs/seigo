@@ -87,11 +87,11 @@ type InventoryItem struct {
 	RemoteID      string       `json:"remote_id"`
 	Type          MediaType    `json:"type"`
 	Title         string       `json:"title"`
-	Year          int          `json:"year,omitempty"`
+	Year          int          `json:"year,omitempty,omitzero"`
 	SeriesTitle   string       `json:"series_title,omitempty"`
-	SeasonNumber  int          `json:"season_number,omitempty"`
-	EpisodeNumber int          `json:"episode_number,omitempty"`
-	DurationMS    int64        `json:"duration_ms,omitempty"`
+	SeasonNumber  int          `json:"season_number,omitempty,omitzero"`
+	EpisodeNumber int          `json:"episode_number,omitempty,omitzero"`
+	DurationMS    int64        `json:"duration_ms,omitempty,omitzero"`
 	Path          string       `json:"path,omitempty"`
 	DirectIDs     []ProviderID `json:"direct_ids"`
 	SeriesIDs     []ProviderID `json:"series_ids"`
@@ -110,7 +110,7 @@ type Playback struct {
 	Status       PlaybackStatus `json:"status"`
 	PositionMS   int64          `json:"position_ms"`
 	DurationMS   int64          `json:"duration_ms"`
-	LastPlayedAt time.Time      `json:"last_played_at,omitempty"`
+	LastPlayedAt time.Time      `json:"last_played_at"`
 }
 
 type StateWriteRequest struct {

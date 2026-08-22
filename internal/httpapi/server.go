@@ -2,16 +2,17 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/nuxencs/seigo/internal/auth"
 	"github.com/nuxencs/seigo/internal/automation"
 	"github.com/nuxencs/seigo/internal/connections"
@@ -63,50 +64,89 @@ func NewServer(dependencies Dependencies, logger *slog.Logger, cookieSecure bool
 		startedAt:    time.Now().UTC(),
 	}
 
-	router := http.NewServeMux()
-	router.HandleFunc("GET /api/v1/health", server.health)
-	router.HandleFunc("GET /api/v1/bootstrap", server.bootstrap)
-	router.HandleFunc("POST /api/v1/setup", server.setup)
-	router.HandleFunc("POST /api/v1/session", server.login)
-	router.Handle("GET /api/v1/session", server.requireSession(http.HandlerFunc(server.currentSession)))
-	router.Handle("DELETE /api/v1/session", server.requireSession(http.HandlerFunc(server.logout)))
-	router.Handle("GET /api/v1/overview", server.requireSession(http.HandlerFunc(server.overview)))
-	router.Handle("GET /api/v1/activity", server.requireSession(http.HandlerFunc(server.activity)))
-	router.Handle("GET /api/v1/connections", server.requireSession(http.HandlerFunc(server.listConnections)))
-	router.Handle("POST /api/v1/connections", server.requireSession(http.HandlerFunc(server.createConnection)))
-	router.Handle("POST /api/v1/connections/{id}/refresh", server.requireSession(http.HandlerFunc(server.refreshConnection)))
-	router.Handle("DELETE /api/v1/connections/{id}", server.requireSession(http.HandlerFunc(server.deleteConnection)))
-	router.Handle("POST /api/v1/remote-accounts/{id}/credential", server.requireSession(http.HandlerFunc(server.provisionRemoteAccountCredential)))
-	router.Handle("GET /api/v1/remote-accounts", server.requireSession(http.HandlerFunc(server.listRemoteAccounts)))
-	router.Handle("GET /api/v1/people", server.requireSession(http.HandlerFunc(server.listPeople)))
-	router.Handle("POST /api/v1/people", server.requireSession(http.HandlerFunc(server.createPerson)))
-	router.Handle("DELETE /api/v1/people/{id}", server.requireSession(http.HandlerFunc(server.deletePerson)))
-	router.Handle("POST /api/v1/people/{id}/mappings", server.requireSession(http.HandlerFunc(server.createMapping)))
-	router.Handle("DELETE /api/v1/people/{id}/mappings/{mappingID}", server.requireSession(http.HandlerFunc(server.deleteMapping)))
-	router.Handle("GET /api/v1/inventory", server.requireSession(http.HandlerFunc(server.inventoryView)))
-	router.Handle("POST /api/v1/inventory/scan", server.requireSession(http.HandlerFunc(server.scanInventory)))
-	router.Handle("POST /api/v1/match-candidates/{id}/approve", server.requireSession(http.HandlerFunc(server.approveMatchCandidate)))
-	router.Handle("GET /api/v1/sync", server.requireSession(http.HandlerFunc(server.syncView)))
-	router.Handle("POST /api/v1/people/{id}/sync-preview", server.requireSession(http.HandlerFunc(server.previewInitialSync)))
-	router.Handle("POST /api/v1/sync-plans/{id}/apply", server.requireSession(http.HandlerFunc(server.applySyncPlan)))
-	router.Handle("POST /api/v1/sync/reconcile", server.requireSession(http.HandlerFunc(server.reconcilePlayback)))
-	router.Handle("POST /api/v1/playback-conflicts/{id}/resolve", server.requireSession(http.HandlerFunc(server.resolvePlaybackConflict)))
-	router.Handle("GET /api/v1/automation", server.requireSession(http.HandlerFunc(server.automationView)))
-	router.Handle("PUT /api/v1/automation/settings", server.requireSession(http.HandlerFunc(server.updateAutomationSettings)))
-	router.Handle("POST /api/v1/connections/{id}/webhook", server.requireSession(http.HandlerFunc(server.ensureWebhook)))
-	router.HandleFunc("POST /api/v1/webhooks/{connectionID}/{secret}", server.receiveWebhook)
-	router.Handle("/", webui.Handler())
+	router := chi.NewRouter()
+	router.Use(middleware.Compress(5))
+	router.Get("/api/v1/health", server.readiness)
+	router.Get("/api/v1/health/live", server.liveness)
+	router.Get("/api/v1/health/ready", server.readiness)
+	router.Get("/api/v1/bootstrap", server.bootstrap)
+	router.Post("/api/v1/setup", server.setup)
+	router.Post("/api/v1/session", server.login)
+	router.Post("/api/v1/webhooks/{connectionID}/{secret}", server.receiveWebhook)
+	router.Group(func(protected chi.Router) {
+		protected.Use(server.requireSession)
+		protected.Get("/api/v1/session", server.currentSession)
+		protected.Delete("/api/v1/session", server.logout)
+		protected.Get("/api/v1/overview", server.overview)
+		protected.Get("/api/v1/events", server.activity)
+		protected.Get("/api/v1/connections", server.listConnections)
+		protected.Post("/api/v1/connections", server.createConnection)
+		protected.Put("/api/v1/connections/{id}", server.updateConnection)
+		protected.Put("/api/v1/connections/{id}/libraries/{libraryID}", server.updateLibrary)
+		protected.Post("/api/v1/connections/{id}/refresh", server.refreshConnection)
+		protected.Delete("/api/v1/connections/{id}", server.deleteConnection)
+		protected.Post("/api/v1/remote-accounts/{id}/credential", server.provisionRemoteAccountCredential)
+		protected.Get("/api/v1/remote-accounts", server.listRemoteAccounts)
+		protected.Get("/api/v1/people", server.listPeople)
+		protected.Post("/api/v1/people", server.createPerson)
+		protected.Get("/api/v1/account-link-suggestions", server.listAccountLinkSuggestions)
+		protected.Post("/api/v1/account-link-suggestions/{fingerprint}/approve", server.approveAccountLinkSuggestion)
+		protected.Put("/api/v1/account-link-suggestions/{fingerprint}/dismissal", server.setAccountLinkSuggestionDismissal)
+		protected.Delete("/api/v1/people/{id}", server.deletePerson)
+		protected.Post("/api/v1/people/{id}/mappings", server.createMapping)
+		protected.Delete("/api/v1/people/{id}/mappings/{mappingID}", server.deleteMapping)
+		protected.Get("/api/v1/inventory", server.inventoryView)
+		protected.Post("/api/v1/inventory/scan", server.scanInventory)
+		protected.Post("/api/v1/match-candidates/{id}/approve", server.approveMatchCandidate)
+		protected.Get("/api/v1/sync", server.syncView)
+		protected.Post("/api/v1/people/{id}/sync-preview", server.previewInitialSync)
+		protected.Post("/api/v1/sync-plans/{id}/apply", server.applySyncPlan)
+		protected.Post("/api/v1/sync/reconcile", server.reconcilePlayback)
+		protected.Post("/api/v1/playback-conflicts/{id}/resolve", server.resolvePlaybackConflict)
+		protected.Get("/api/v1/automation", server.automationView)
+		protected.Put("/api/v1/automation/settings", server.updateAutomationSettings)
+		protected.Put("/api/v1/automation/notifications", server.updateNotificationSettings)
+		protected.Post("/api/v1/connections/{id}/webhook", server.ensureWebhook)
+	})
+	router.Handle("/*", webui.Handler())
 
 	return server.recoverPanic(server.securityHeaders(server.sameOrigin(router)))
 }
 
-func (server *Server) health(writer http.ResponseWriter, _ *http.Request) {
-	writeJSON(writer, http.StatusOK, map[string]any{
-		"status":       "ok",
+func (server *Server) liveness(writer http.ResponseWriter, request *http.Request) {
+	status := http.StatusOK
+	state := "ok"
+	if err := server.store.Ping(request.Context()); err != nil {
+		status = http.StatusServiceUnavailable
+		state = "unavailable"
+	}
+	writeJSON(writer, status, map[string]any{
+		"status":       state,
 		"database":     server.store.Dialect(),
 		"started_at":   server.startedAt,
 		"current_time": time.Now().UTC(),
 	})
+}
+
+func (server *Server) readiness(writer http.ResponseWriter, request *http.Request) {
+	if err := server.store.Ping(request.Context()); err != nil {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]any{"status": "unavailable", "message": "The database is unavailable."})
+		return
+	}
+	if server.automation == nil {
+		server.liveness(writer, request)
+		return
+	}
+	status, err := server.automation.Status(request.Context())
+	if err != nil {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]any{"status": "unavailable", "message": "Sync status is unavailable."})
+		return
+	}
+	code := http.StatusOK
+	if status.State == "degraded" {
+		code = http.StatusServiceUnavailable
+	}
+	writeJSON(writer, code, status)
 }
 
 func (server *Server) bootstrap(writer http.ResponseWriter, request *http.Request) {
@@ -198,7 +238,8 @@ func (server *Server) logout(writer http.ResponseWriter, request *http.Request) 
 func (server *Server) overview(writer http.ResponseWriter, request *http.Request) {
 	connectionsCount := 0
 	peopleCount := 0
-	blockedCount := 0
+	matchReviewCount := 0
+	attentionCount := 0
 	configuredConnections := []connections.Connection{}
 	configuredPeople := []people.Person{}
 	if server.connections != nil {
@@ -215,52 +256,62 @@ func (server *Server) overview(writer http.ResponseWriter, request *http.Request
 	}
 	if server.inventory != nil {
 		if view, err := server.inventory.View(request.Context()); err == nil {
-			blockedCount = view.Summary.Conflicts
+			matchReviewCount = view.Summary.Conflicts + view.Summary.Suggested
+			attentionCount = matchReviewCount
 		}
 	}
 	if server.sync != nil {
 		if view, err := server.sync.View(request.Context()); err == nil {
 			for _, conflict := range view.Conflicts {
 				if conflict.Status == "open" {
-					blockedCount++
+					attentionCount++
 				}
 			}
 		}
 	}
-	state := "aligned"
-	label := "Continuity operational"
-	detail := "Provider state is ready to converge"
+	automationStatus := automation.Status{State: "starting", Message: "Waiting for the first check."}
+	if server.automation != nil {
+		if status, err := server.automation.Status(request.Context()); err == nil {
+			automationStatus = status
+		}
+	}
+	state := "healthy"
+	label := "All servers are synced"
+	detail := automationStatus.Message
 	switch {
 	case connectionsCount == 0:
-		state, label, detail = "ready", "Connect the first server", "No provider channel is configured"
+		state, label, detail = "setup", "Add your first server", "Connect Plex, Jellyfin, or Emby to start."
 	case peopleCount == 0:
-		state, label, detail = "ready", "Map the first Person", "Connections are available"
-	case blockedCount > 0:
-		noun := "decisions"
-		verb := "need"
-		if blockedCount == 1 {
-			noun = "decision"
-			verb = "needs"
+		state, label, detail = "setup", "Link your first person", "Choose which server users belong to the same person."
+	case automationStatus.State == "degraded":
+		state, label, detail = "degraded", "Some servers could not be synced", automationStatus.Message
+	case attentionCount > 0:
+		noun := "items"
+		if attentionCount == 1 {
+			noun = "item"
 		}
-		state, label, detail = "attention", "Review blocked decisions", fmt.Sprintf("%d %s %s Operator input", blockedCount, noun, verb)
+		state, label, detail = "attention", fmt.Sprintf("%d %s need attention", attentionCount, noun), "Automatic sync continues for other items."
+	case automationStatus.State == "checking" || automationStatus.State == "starting":
+		state, label, detail = automationStatus.State, "Checking servers", automationStatus.Message
 	}
-	activity, _ := server.activityFeed(request, 8)
+	activity, _ := server.activityFeed(request, activityQuery{Kind: "all", Limit: 8})
 	writeJSON(writer, http.StatusOK, map[string]any{
 		"status": map[string]any{
 			"state":      state,
 			"label":      label,
 			"detail":     detail,
+			"sync":       automationStatus,
 			"database":   server.store.Dialect(),
 			"started_at": server.startedAt,
 		},
 		"counts": map[string]int{
 			"connections": connectionsCount,
 			"people":      peopleCount,
-			"blocked":     blockedCount,
+			"blocked":     matchReviewCount,
 		},
 		"connections": configuredConnections,
 		"people":      configuredPeople,
-		"activity":    activity,
+		"activity":    activity.Items,
 	})
 }
 
@@ -314,14 +365,41 @@ func (server *Server) securityHeaders(next http.Handler) http.Handler {
 
 func (server *Server) recoverPanic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		response := &responseWriter{ResponseWriter: writer}
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				server.logger.Error("HTTP handler panic", "panic", recovered, "method", request.Method, "path", request.URL.Path)
-				writeProblem(writer, http.StatusInternalServerError, "internal_error", "The server could not complete the request.")
+				if request.Context().Err() == nil && !response.wroteHeader {
+					writeProblem(response, http.StatusInternalServerError, "internal_error", "The server could not complete the request.")
+				}
 			}
 		}()
-		next.ServeHTTP(writer, request)
+		next.ServeHTTP(response, request)
 	})
+}
+
+type responseWriter struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (writer *responseWriter) Unwrap() http.ResponseWriter {
+	return writer.ResponseWriter
+}
+
+func (writer *responseWriter) WriteHeader(status int) {
+	if writer.wroteHeader {
+		return
+	}
+	writer.wroteHeader = true
+	writer.ResponseWriter.WriteHeader(status)
+}
+
+func (writer *responseWriter) Write(payload []byte) (int, error) {
+	if !writer.wroteHeader {
+		writer.WriteHeader(http.StatusOK)
+	}
+	return writer.ResponseWriter.Write(payload)
 }
 
 func (server *Server) setSessionCookie(writer http.ResponseWriter, token string, expiresAt time.Time) {
@@ -337,6 +415,9 @@ func (server *Server) setSessionCookie(writer http.ResponseWriter, token string,
 }
 
 func (server *Server) internalError(writer http.ResponseWriter, request *http.Request, err error) {
+	if request.Context().Err() != nil || errors.Is(err, context.Canceled) {
+		return
+	}
 	server.logger.Error("HTTP request failed", "error", err, "method", request.Method, "path", request.URL.Path)
 	writeProblem(writer, http.StatusInternalServerError, "internal_error", "The server could not complete the request.")
 }
@@ -363,13 +444,8 @@ func sessionFromContext(ctx context.Context) auth.Session {
 
 func readJSON(request *http.Request, target any) error {
 	request.Body = http.MaxBytesReader(nil, request.Body, 1<<20)
-	decoder := json.NewDecoder(request.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
+	if err := json.UnmarshalRead(request.Body, target, json.RejectUnknownMembers(true)); err != nil {
 		return fmt.Errorf("decode JSON: %w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errors.New("request body must contain one JSON object")
 	}
 	return nil
 }
@@ -379,9 +455,11 @@ func writeProblem(writer http.ResponseWriter, status int, code, message string) 
 }
 
 func writeJSON(writer http.ResponseWriter, status int, value any) {
-	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-	writer.WriteHeader(status)
-	if err := json.NewEncoder(writer).Encode(value); err != nil {
+	payload, err := json.Marshal(value)
+	if err != nil {
 		panic(fmt.Errorf("encode response: %w", err))
 	}
+	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	writer.WriteHeader(status)
+	_, _ = writer.Write(payload)
 }

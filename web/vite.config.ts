@@ -1,8 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+
+const apiTarget = "http://127.0.0.1:7346";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   build: {
     outDir: "../internal/webui/dist",
     emptyOutDir: true,
@@ -10,7 +13,11 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://127.0.0.1:8787",
+      "/api": {
+        target: apiTarget,
+        changeOrigin: true,
+        headers: { Origin: apiTarget },
+      },
     },
   },
 });

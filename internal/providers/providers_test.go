@@ -2,7 +2,7 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +14,6 @@ func TestMediaBrowserAdaptersMeetDiscoveryContract(t *testing.T) {
 	t.Parallel()
 
 	for _, kind := range []Kind{Jellyfin, Emby} {
-		kind := kind
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -155,7 +154,6 @@ func TestProviderCapabilities(t *testing.T) {
 func TestMediaBrowserAdaptersMeetInventoryContract(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []Kind{Jellyfin, Emby} {
-		kind := kind
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -187,11 +185,11 @@ func TestPlexAdapterMeetsInventoryContract(t *testing.T) {
 		switch request.URL.Query().Get("type") {
 		case "2":
 			writeTestJSON(t, writer, map[string]any{"MediaContainer": map[string]any{"Metadata": []any{
-				map[string]any{"ratingKey": "series-1", "type": "show", "title": "Severance", "Guid": []any{map[string]string{"id": "tvdb://371980"}}},
+				map[string]any{"ratingKey": "series-1", "guid": "plex://show/series-1", "type": "show", "title": "Severance", "Guid": []any{map[string]string{"id": "tvdb://371980"}}},
 			}}})
 		case "4":
 			writeTestJSON(t, writer, map[string]any{"MediaContainer": map[string]any{"Metadata": []any{
-				map[string]any{"ratingKey": "episode-1", "type": "episode", "title": "Pilot", "grandparentTitle": "Severance", "grandparentRatingKey": "series-1", "parentIndex": 1, "index": 1, "duration": 300000, "Guid": []any{map[string]string{"id": "tvdb://8110898"}}, "Media": []any{map[string]any{"Part": []any{map[string]string{"file": "/tv/severance/s01e01.mkv"}}}}},
+				map[string]any{"ratingKey": "episode-1", "guid": "plex://episode/episode-1", "type": "episode", "title": "Pilot", "grandparentTitle": "Severance", "grandparentRatingKey": "series-1", "parentIndex": 1, "index": 1, "duration": 300000, "Guid": []any{map[string]string{"id": "tvdb://8110898"}}, "Media": []any{map[string]any{"Part": []any{map[string]string{"file": "/tv/severance/s01e01.mkv"}}}}},
 			}}})
 		default:
 			http.NotFound(writer, request)
@@ -211,7 +209,6 @@ func TestPlexAdapterMeetsInventoryContract(t *testing.T) {
 func TestMediaBrowserPlaybackWriteContract(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []Kind{Jellyfin, Emby} {
-		kind := kind
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			type receivedRequest struct{ method, path, body string }
@@ -245,7 +242,14 @@ func TestMediaBrowserPlaybackWriteContract(t *testing.T) {
 				}
 			}
 			progress := <-received
-			if progress.method != http.MethodPost || progress.path != "/Users/user/Items/movie/UserData" || progress.body != `{"PlaybackPositionTicks":123450000,"Played":false}` {
+			var progressBody struct {
+				PlaybackPositionTicks int64 `json:"PlaybackPositionTicks"`
+				Played                bool  `json:"Played"`
+			}
+			if err := json.Unmarshal([]byte(progress.body), &progressBody); err != nil {
+				t.Fatalf("decode progress request: %v", err)
+			}
+			if progress.method != http.MethodPost || progress.path != "/Users/user/Items/movie/UserData" || progressBody.PlaybackPositionTicks != 123_450_000 || progressBody.Played {
 				t.Fatalf("progress request = %#v", progress)
 			}
 		})
@@ -255,7 +259,6 @@ func TestMediaBrowserPlaybackWriteContract(t *testing.T) {
 func TestMediaBrowserActiveSessionContract(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []Kind{Jellyfin, Emby} {
-		kind := kind
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -396,7 +399,7 @@ func assertDiscoveryContract(t *testing.T, adapter Adapter, endpoint Endpoint) {
 
 func writeTestJSON(t *testing.T, writer http.ResponseWriter, value any) {
 	t.Helper()
-	if err := json.NewEncoder(writer).Encode(value); err != nil {
+	if err := json.MarshalWrite(writer, value); err != nil {
 		t.Fatalf("encode fixture: %v", err)
 	}
 }

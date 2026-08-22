@@ -37,10 +37,10 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 		initialized[person.ID] = person.InitializedAt != nil
 	}
 	now := service.now().UTC()
-	report := ReconcileReport{}
-	affected := make(map[string]inventory.SourceItem)
+	report := ReconcileReport{Failed: len(view.Issues), Issues: append([]inventory.ScanIssue(nil), view.Issues...)}
+	affected := make(map[string]inventory.AccountItem)
 	for _, item := range view.Items {
-		if !initialized[item.PersonID] || item.CanonicalID == "" ||
+		if !view.Available(item) || !initialized[item.PersonID] || item.CanonicalID == "" ||
 			(item.MatchStatus != inventory.MatchAutomatic && item.MatchStatus != inventory.MatchManual) {
 			continue
 		}
@@ -76,7 +76,7 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 		}
 		observation := Observation{
 			ID: id.Derive("observation", fingerprint), PersonID: item.PersonID, CanonicalID: item.CanonicalID,
-			SourceItemID: item.ID, RemoteAccountID: item.RemoteAccountID, ProviderKind: item.ProviderKind,
+			AccountItemID: item.ID, RemoteAccountID: item.RemoteAccountID, ProviderKind: item.ProviderKind,
 			EventKind: "observed", Playback: item.Playback, ObservedAt: now, ActionAt: actionAt,
 			TimeQuality: quality, ExplicitAction: explicit, Provenance: provenance, Fingerprint: fingerprint,
 		}
@@ -139,13 +139,14 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 		if err := service.repository.SavePlaybackProjection(ctx, winner, now); err != nil {
 			return report, err
 		}
-		partial, err := service.propagate(ctx, winner, view.Items)
+		partial, err := service.propagate(ctx, winner, view)
 		if err != nil {
 			return report, err
 		}
 		report.Writes += partial.Writes
 		report.Active += partial.Active
 		report.Failed += partial.Failed
+		report.Issues = append(report.Issues, partial.Issues...)
 	}
 	return report, nil
 }
@@ -172,14 +173,16 @@ func (service *Service) ResolveConflict(ctx context.Context, conflictID, observa
 	if err != nil {
 		return ReconcileReport{}, err
 	}
-	return service.propagate(ctx, selected, view.Items)
+	return service.propagate(ctx, selected, view)
 }
 
-func (service *Service) propagate(ctx context.Context, winner Observation, items []inventory.SourceItem) (ReconcileReport, error) {
+func (service *Service) propagate(ctx context.Context, winner Observation, view inventory.View) (ReconcileReport, error) {
 	report := ReconcileReport{}
 	activeByAccount := make(map[string]map[string]bool)
-	for _, destination := range items {
-		if destination.PersonID != winner.PersonID || destination.CanonicalID != winner.CanonicalID ||
+	failedAccounts := make(map[string]bool)
+	for _, destination := range view.Items {
+		if !view.Available(destination) || failedAccounts[destination.RemoteAccountID] ||
+			destination.PersonID != winner.PersonID || destination.CanonicalID != winner.CanonicalID ||
 			destination.RemoteAccountID == winner.RemoteAccountID ||
 			(destination.MatchStatus != inventory.MatchAutomatic && destination.MatchStatus != inventory.MatchManual) ||
 			playbackEqual(destination.Playback, winner.Playback) {
@@ -195,17 +198,39 @@ func (service *Service) propagate(ctx context.Context, winner Observation, items
 		}
 		connection, account, endpoint, err := service.connections.InventoryAccess(ctx, destination.RemoteAccountID)
 		if err != nil {
-			return report, err
+			failedAccounts[destination.RemoteAccountID] = true
+			report.Failed++
+			report.Issues = append(report.Issues, inventory.ScanIssue{
+				ConnectionID: destination.ConnectionID, ConnectionName: destination.ConnectionName,
+				AccountID: destination.RemoteAccountID, AccountName: destination.AccountName,
+				LibraryID: destination.LibraryID, Message: err.Error(),
+			})
+			continue
 		}
 		active, cached := activeByAccount[destination.RemoteAccountID]
 		if !cached {
 			reader, readerErr := service.providers.ActiveSessionReader(connection.Kind)
 			if readerErr != nil {
-				return report, readerErr
+				failedAccounts[destination.RemoteAccountID] = true
+				report.Failed++
+				report.Issues = append(report.Issues, inventory.ScanIssue{
+					ConnectionID: connection.ID, ConnectionName: connection.Name,
+					AccountID: account.ID, AccountName: account.Name,
+					LibraryID: destination.LibraryID, Message: readerErr.Error(),
+				})
+				continue
 			}
 			active, err = reader.ActiveItemIDs(ctx, providers.ActiveSessionRequest{Endpoint: endpoint, AccountRemoteID: account.RemoteID, AccountName: account.Name})
 			if err != nil {
-				return report, fmt.Errorf("read active %s sessions: %w", connection.Kind, err)
+				failedAccounts[destination.RemoteAccountID] = true
+				report.Failed++
+				report.Issues = append(report.Issues, inventory.ScanIssue{
+					ConnectionID: connection.ID, ConnectionName: connection.Name,
+					AccountID: account.ID, AccountName: account.Name,
+					LibraryID: destination.LibraryID,
+					Message:   fmt.Sprintf("read active %s sessions: %v", connection.Kind, err),
+				})
+				continue
 			}
 			activeByAccount[destination.RemoteAccountID] = active
 		}
@@ -229,12 +254,17 @@ func (service *Service) propagate(ctx context.Context, winner Observation, items
 				return report, saveErr
 			}
 			report.Failed++
+			report.Issues = append(report.Issues, inventory.ScanIssue{
+				ConnectionID: connection.ID, ConnectionName: connection.Name,
+				AccountID: account.ID, AccountName: account.Name,
+				LibraryID: destination.LibraryID, Message: err.Error(),
+			})
 			continue
 		}
 		outboundFingerprint := id.Derive("outbound-observation", key)
 		outbound := Observation{
 			ID: id.Derive("observation", outboundFingerprint), PersonID: winner.PersonID, CanonicalID: winner.CanonicalID,
-			SourceItemID: destination.ID, RemoteAccountID: destination.RemoteAccountID, ProviderKind: destination.ProviderKind,
+			AccountItemID: destination.ID, RemoteAccountID: destination.RemoteAccountID, ProviderKind: destination.ProviderKind,
 			EventKind: "outbound", Playback: winner.Playback, ObservedAt: now, ActionAt: now,
 			TimeQuality: "outbound", ExplicitAction: false, Provenance: "propagated from observation " + winner.ID,
 			Fingerprint: outboundFingerprint,

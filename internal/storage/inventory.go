@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
@@ -12,15 +14,92 @@ import (
 	"github.com/nuxencs/seigo/internal/providers"
 )
 
-func (store *Store) ReplaceInventory(ctx context.Context, accountID, libraryID string, items []inventory.SourceItem) error {
+func (store *Store) finalizeInventoryOwnership(ctx context.Context) error {
+	var legacyCount int
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM legacy_person_media").Scan(&legacyCount); err != nil {
+		return fmt.Errorf("count legacy Person media: %w", err)
+	}
+	if legacyCount == 0 {
+		return nil
+	}
+	items, err := store.ListServerItems(ctx)
+	if err != nil {
+		return fmt.Errorf("list server items for ownership migration: %w", err)
+	}
+	manual, err := store.ListManualMatches(ctx)
+	if err != nil {
+		return fmt.Errorf("list manual matches for ownership migration: %w", err)
+	}
+	result := inventory.Match(items, manual, true)
+	sort.Slice(result.Decisions, func(left, right int) bool {
+		return result.Decisions[left].ServerItemID < result.Decisions[right].ServerItemID
+	})
+	if err := store.ReplaceMatchResults(ctx, result); err != nil {
+		return fmt.Errorf("rebuild global matches for ownership migration: %w", err)
+	}
+
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin canonical identity migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, table := range []string{"playback_projections", "playback_conflicts"} {
+		query := fmt.Sprintf(`DELETE FROM %s WHERE EXISTS (
+			SELECT 1 FROM legacy_person_media AS legacy
+			WHERE legacy.person_id = %s.person_id AND legacy.canonical_id = %s.canonical_id
+		)`, table, table, table)
+		if _, err := tx.ExecContext(ctx, query); err != nil {
+			return fmt.Errorf("clear migrated %s: %w", table, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE playback_observations SET canonical_id = (
+		SELECT MIN(matches.canonical_id)
+		FROM legacy_person_media AS legacy
+		JOIN source_matches AS matches ON matches.server_item_id = legacy.server_item_id
+		WHERE legacy.person_id = playback_observations.person_id
+		  AND legacy.canonical_id = playback_observations.canonical_id
+	) WHERE EXISTS (
+		SELECT 1 FROM legacy_person_media AS legacy
+		WHERE legacy.person_id = playback_observations.person_id
+		  AND legacy.canonical_id = playback_observations.canonical_id
+	)`); err != nil {
+		return fmt.Errorf("migrate playback observation identities: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_mutations SET canonical_id = (
+		SELECT MIN(matches.canonical_id)
+		FROM sync_plans AS plans
+		JOIN legacy_person_media AS legacy ON legacy.person_id = plans.person_id
+		JOIN source_matches AS matches ON matches.server_item_id = legacy.server_item_id
+		WHERE plans.id = sync_mutations.plan_id
+		  AND legacy.canonical_id = sync_mutations.canonical_id
+	) WHERE EXISTS (
+		SELECT 1
+		FROM sync_plans AS plans
+		JOIN legacy_person_media AS legacy ON legacy.person_id = plans.person_id
+		WHERE plans.id = sync_mutations.plan_id
+		  AND legacy.canonical_id = sync_mutations.canonical_id
+	)`); err != nil {
+		return fmt.Errorf("migrate sync mutation identities: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM legacy_person_media"); err != nil {
+		return fmt.Errorf("clear legacy Person media: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit canonical identity migration: %w", err)
+	}
+	return nil
+}
+
+func (store *Store) ReplaceInventory(ctx context.Context, accountID, libraryID string, items []inventory.AccountItem) error {
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin inventory snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	existingQuery, existingArgs, err := store.builder.Select("id").From("source_items").
-		Where(sq.Eq{"remote_account_id": accountID, "library_id": libraryID}).ToSql()
+	existingQuery, existingArgs, err := store.builder.Select("account_items.id").From("account_items").
+		Join("server_items ON server_items.id = account_items.server_item_id").
+		Where(sq.Eq{"account_items.remote_account_id": accountID, "server_items.library_id": libraryID}).ToSql()
 	if err != nil {
 		return fmt.Errorf("build existing inventory query: %w", err)
 	}
@@ -45,64 +124,89 @@ func (store *Store) ReplaceInventory(ctx context.Context, accountID, libraryID s
 		if item.Playback.Status == "" {
 			item.Playback.Status = providers.PlaybackUnwatched
 		}
+		if item.ServerItemID == "" {
+			item.ServerItemID = item.ID
+		}
 		delete(existing, item.ID)
-		query, args, err := store.builder.Insert("source_items").Columns(
-			"id", "person_id", "remote_account_id", "library_id", "connection_id", "provider_kind", "remote_id",
+		serverQuery, serverArgs, err := store.builder.Insert("server_items").Columns(
+			"id", "library_id", "connection_id", "provider_kind", "remote_id",
 			"media_type", "title", "normalized_title", "release_year", "series_title", "season_number", "episode_number",
 			"duration_ms", "media_path", "normalized_path", "scanned_at_unix",
-			"playback_status", "playback_position_ms", "last_played_at_unix",
 		).Values(
-			item.ID, item.PersonID, item.RemoteAccountID, item.LibraryID, item.ConnectionID, item.ProviderKind, item.RemoteID,
+			item.ServerItemID, item.LibraryID, item.ConnectionID, item.ProviderKind, item.RemoteID,
 			item.MediaType, item.Title, item.NormalizedTitle, item.Year, item.SeriesTitle, item.SeasonNumber, item.EpisodeNumber,
 			item.DurationMS, item.Path, item.NormalizedPath, item.ScannedAt.Unix(),
-			item.Playback.Status, item.Playback.PositionMS, nullableTimeUnix(item.Playback.LastPlayedAt),
-		).Suffix(`ON CONFLICT (id) DO UPDATE SET
-			person_id = excluded.person_id, library_id = excluded.library_id, connection_id = excluded.connection_id,
-			provider_kind = excluded.provider_kind, media_type = excluded.media_type, title = excluded.title,
+		).Suffix(`ON CONFLICT (connection_id, remote_id) DO UPDATE SET
+			library_id = excluded.library_id, provider_kind = excluded.provider_kind, media_type = excluded.media_type, title = excluded.title,
 			normalized_title = excluded.normalized_title, release_year = excluded.release_year,
 			series_title = excluded.series_title, season_number = excluded.season_number,
 			episode_number = excluded.episode_number, duration_ms = excluded.duration_ms,
 			media_path = excluded.media_path, normalized_path = excluded.normalized_path,
-			scanned_at_unix = excluded.scanned_at_unix, playback_status = excluded.playback_status,
-			playback_position_ms = excluded.playback_position_ms, last_played_at_unix = excluded.last_played_at_unix`).ToSql()
+			scanned_at_unix = excluded.scanned_at_unix RETURNING id`).ToSql()
 		if err != nil {
-			return fmt.Errorf("build source item upsert: %w", err)
+			return fmt.Errorf("build server item upsert: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return fmt.Errorf("upsert source item: %w", err)
+		var serverItemID string
+		if err := tx.QueryRowContext(ctx, serverQuery, serverArgs...).Scan(&serverItemID); err != nil {
+			return fmt.Errorf("upsert server item: %w", err)
 		}
-		deleteQuery, deleteArgs, err := store.builder.Delete("source_provider_ids").Where(sq.Eq{"source_item_id": item.ID}).ToSql()
+		deleteQuery, deleteArgs, err := store.builder.Delete("server_provider_ids").Where(sq.Eq{"server_item_id": serverItemID}).ToSql()
 		if err != nil {
-			return fmt.Errorf("build source IDs delete: %w", err)
+			return fmt.Errorf("build server IDs delete: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, deleteQuery, deleteArgs...); err != nil {
-			return fmt.Errorf("delete source IDs: %w", err)
+			return fmt.Errorf("delete server IDs: %w", err)
 		}
 		for _, scoped := range []struct {
 			scope string
 			ids   []providers.ProviderID
 		}{{"direct", item.DirectIDs}, {"series", item.SeriesIDs}} {
 			for _, providerID := range scoped.ids {
-				idQuery, idArgs, err := store.builder.Insert("source_provider_ids").
-					Columns("source_item_id", "identity_scope", "namespace", "value").
-					Values(item.ID, scoped.scope, providerID.Namespace, providerID.Value).ToSql()
+				idQuery, idArgs, err := store.builder.Insert("server_provider_ids").
+					Columns("server_item_id", "identity_scope", "namespace", "value").
+					Values(serverItemID, scoped.scope, providerID.Namespace, providerID.Value).
+					Suffix("ON CONFLICT (server_item_id, identity_scope, namespace, value) DO NOTHING").ToSql()
 				if err != nil {
 					return fmt.Errorf("build source ID insert: %w", err)
 				}
 				if _, err := tx.ExecContext(ctx, idQuery, idArgs...); err != nil {
-					return fmt.Errorf("insert source ID: %w", err)
+					return fmt.Errorf("insert server ID: %w", err)
 				}
 			}
 		}
+		accountQuery, accountArgs, err := store.builder.Insert("account_items").Columns(
+			"id", "server_item_id", "remote_account_id", "scanned_at_unix",
+			"playback_status", "playback_position_ms", "last_played_at_unix",
+		).Values(
+			item.ID, serverItemID, item.RemoteAccountID, item.ScannedAt.Unix(),
+			item.Playback.Status, item.Playback.PositionMS, nullableTimeUnix(item.Playback.LastPlayedAt),
+		).Suffix(`ON CONFLICT (remote_account_id, server_item_id) DO UPDATE SET
+			scanned_at_unix = excluded.scanned_at_unix, playback_status = excluded.playback_status,
+			playback_position_ms = excluded.playback_position_ms, last_played_at_unix = excluded.last_played_at_unix`).ToSql()
+		if err != nil {
+			return fmt.Errorf("build account item upsert: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, accountQuery, accountArgs...); err != nil {
+			return fmt.Errorf("upsert account item: %w", err)
+		}
 	}
 	for staleID := range existing {
-		query, args, err := store.builder.Delete("source_items").Where(sq.Eq{"id": staleID}).ToSql()
+		query, args, err := store.builder.Delete("account_items").Where(sq.Eq{"id": staleID}).ToSql()
 		if err != nil {
-			return fmt.Errorf("build stale source item delete: %w", err)
+			return fmt.Errorf("build stale account item delete: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return fmt.Errorf("delete stale source item: %w", err)
+			return fmt.Errorf("delete stale account item: %w", err)
 		}
+	}
+	pruneQuery, pruneArgs, err := store.builder.Delete("server_items").
+		Where(sq.Eq{"library_id": libraryID}).
+		Where("NOT EXISTS (SELECT 1 FROM account_items WHERE account_items.server_item_id = server_items.id)").ToSql()
+	if err != nil {
+		return fmt.Errorf("build unreferenced server item cleanup: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, pruneQuery, pruneArgs...); err != nil {
+		return fmt.Errorf("clean unreferenced server items: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit inventory snapshot: %w", err)
@@ -110,42 +214,54 @@ func (store *Store) ReplaceInventory(ctx context.Context, accountID, libraryID s
 	return nil
 }
 
-func (store *Store) ListSourceItems(ctx context.Context) ([]inventory.SourceItem, error) {
-	query, args, err := store.builder.Select(
-		"source_items.id", "source_items.person_id", "people.name", "source_items.remote_account_id", "remote_accounts.name",
-		"source_items.library_id", "source_items.connection_id", "connections.name", "source_items.provider_kind",
-		"source_items.remote_id", "source_items.media_type", "source_items.title", "source_items.normalized_title",
-		"source_items.release_year", "source_items.series_title", "source_items.season_number", "source_items.episode_number",
-		"source_items.duration_ms", "source_items.media_path", "source_items.normalized_path", "source_items.scanned_at_unix",
-		"source_items.playback_status", "source_items.playback_position_ms", "source_items.last_played_at_unix",
-	).From("source_items").
-		Join("people ON people.id = source_items.person_id").
-		Join("remote_accounts ON remote_accounts.id = source_items.remote_account_id").
-		Join("connections ON connections.id = source_items.connection_id").
-		OrderBy("source_items.person_id ASC", "source_items.id ASC").ToSql()
+func (store *Store) ListAccountItems(ctx context.Context) ([]inventory.AccountItem, error) {
+	return store.listAccountItems(ctx, store.accountItemSelect().OrderBy("account_mappings.person_id ASC", "account_items.id ASC"))
+}
+
+func (store *Store) accountItemSelect() sq.SelectBuilder {
+	return store.builder.Select(
+		"account_items.id", "server_items.id", "account_mappings.person_id", "people.name", "account_items.remote_account_id", "remote_accounts.name",
+		"server_items.library_id", "server_items.connection_id", "connections.name", "server_items.provider_kind",
+		"server_items.remote_id", "server_items.media_type", "server_items.title", "server_items.normalized_title",
+		"server_items.release_year", "server_items.series_title", "server_items.season_number", "server_items.episode_number",
+		"server_items.duration_ms", "server_items.media_path", "server_items.normalized_path", "account_items.scanned_at_unix",
+		"account_items.playback_status", "account_items.playback_position_ms", "account_items.last_played_at_unix",
+		"COALESCE(source_matches.canonical_id, '')", "COALESCE(source_matches.status, '')", "COALESCE(source_matches.reason, '')",
+	).From("account_items").
+		Join("server_items ON server_items.id = account_items.server_item_id").
+		Join("account_mappings ON account_mappings.remote_account_id = account_items.remote_account_id").
+		Join("people ON people.id = account_mappings.person_id").
+		Join("remote_accounts ON remote_accounts.id = account_items.remote_account_id").
+		Join("connections ON connections.id = server_items.connection_id").
+		LeftJoin("source_matches ON source_matches.server_item_id = server_items.id")
+}
+
+func (store *Store) listAccountItems(ctx context.Context, builder sq.SelectBuilder) ([]inventory.AccountItem, error) {
+	query, args, err := builder.ToSql()
 	if err != nil {
-		return nil, fmt.Errorf("build source items query: %w", err)
+		return nil, fmt.Errorf("build account items query: %w", err)
 	}
 	rows, err := store.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query source items: %w", err)
+		return nil, fmt.Errorf("query account items: %w", err)
 	}
 	defer rows.Close()
-	items := make([]inventory.SourceItem, 0)
+	items := make([]inventory.AccountItem, 0)
 	for rows.Next() {
-		var item inventory.SourceItem
+		var item inventory.AccountItem
 		var kind, mediaType string
 		var scannedAt int64
 		var playbackStatus string
 		var lastPlayedAt sql.NullInt64
 		if err := rows.Scan(
-			&item.ID, &item.PersonID, &item.PersonName, &item.RemoteAccountID, &item.AccountName,
+			&item.ID, &item.ServerItemID, &item.PersonID, &item.PersonName, &item.RemoteAccountID, &item.AccountName,
 			&item.LibraryID, &item.ConnectionID, &item.ConnectionName, &kind, &item.RemoteID, &mediaType,
 			&item.Title, &item.NormalizedTitle, &item.Year, &item.SeriesTitle, &item.SeasonNumber,
 			&item.EpisodeNumber, &item.DurationMS, &item.Path, &item.NormalizedPath, &scannedAt,
 			&playbackStatus, &item.Playback.PositionMS, &lastPlayedAt,
+			&item.CanonicalID, &item.MatchStatus, &item.MatchReason,
 		); err != nil {
-			return nil, fmt.Errorf("scan source item: %w", err)
+			return nil, fmt.Errorf("scan account item: %w", err)
 		}
 		item.ProviderKind = providers.Kind(kind)
 		item.MediaType = providers.MediaType(mediaType)
@@ -160,17 +276,25 @@ func (store *Store) ListSourceItems(ctx context.Context) ([]inventory.SourceItem
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate source items: %w", err)
+		return nil, fmt.Errorf("iterate account items: %w", err)
 	}
 	if len(items) == 0 {
 		return items, nil
 	}
-	byID := make(map[string]*inventory.SourceItem, len(items))
+	byServerID := make(map[string][]*inventory.AccountItem, len(items))
 	for index := range items {
-		byID[items[index].ID] = &items[index]
+		byServerID[items[index].ServerItemID] = append(byServerID[items[index].ServerItemID], &items[index])
 	}
-	idQuery, idArgs, err := store.builder.Select("source_item_id", "identity_scope", "namespace", "value").
-		From("source_provider_ids").OrderBy("source_item_id", "identity_scope", "namespace", "value").ToSql()
+	itemIDs := make([]string, 0, len(byServerID))
+	for serverItemID := range byServerID {
+		itemIDs = append(itemIDs, serverItemID)
+	}
+	idBuilder := store.builder.Select("server_item_id", "identity_scope", "namespace", "value").
+		From("server_provider_ids").OrderBy("server_item_id", "identity_scope", "namespace", "value")
+	if len(itemIDs) <= 1_000 {
+		idBuilder = idBuilder.Where(sq.Eq{"server_item_id": itemIDs})
+	}
+	idQuery, idArgs, err := idBuilder.ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build source provider IDs query: %w", err)
 	}
@@ -185,6 +309,99 @@ func (store *Store) ListSourceItems(ctx context.Context) ([]inventory.SourceItem
 		if err := idRows.Scan(&itemID, &scope, &providerID.Namespace, &providerID.Value); err != nil {
 			return nil, fmt.Errorf("scan source provider ID: %w", err)
 		}
+		linkedItems := byServerID[itemID]
+		if len(linkedItems) == 0 {
+			continue
+		}
+		for _, item := range linkedItems {
+			if scope == "series" {
+				item.SeriesIDs = append(item.SeriesIDs, providerID)
+			} else {
+				item.DirectIDs = append(item.DirectIDs, providerID)
+			}
+		}
+	}
+	return items, idRows.Err()
+}
+
+func (store *Store) ListServerItems(ctx context.Context) ([]inventory.ServerItem, error) {
+	return store.listServerItems(ctx, store.serverItemSelect().OrderBy("server_items.id ASC"))
+}
+
+func (store *Store) serverItemSelect() sq.SelectBuilder {
+	return store.builder.Select(
+		"server_items.id", "server_items.library_id", "server_items.connection_id", "connections.name", "connections.storage_group", "server_items.provider_kind",
+		"server_items.remote_id", "server_items.media_type", "server_items.title", "server_items.normalized_title",
+		"server_items.release_year", "server_items.series_title", "server_items.season_number", "server_items.episode_number",
+		"server_items.duration_ms", "server_items.media_path", "server_items.normalized_path", "server_items.scanned_at_unix",
+		"COALESCE(source_matches.canonical_id, '')", "COALESCE(source_matches.status, '')", "COALESCE(source_matches.reason, '')",
+	).From("server_items").
+		Join("connections ON connections.id = server_items.connection_id").
+		LeftJoin("source_matches ON source_matches.server_item_id = server_items.id")
+}
+
+func (store *Store) listServerItems(ctx context.Context, builder sq.SelectBuilder) ([]inventory.ServerItem, error) {
+	query, args, err := builder.ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build server items query: %w", err)
+	}
+	rows, err := store.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query server items: %w", err)
+	}
+	defer rows.Close()
+	items := make([]inventory.ServerItem, 0)
+	for rows.Next() {
+		var item inventory.ServerItem
+		var kind, mediaType string
+		var scannedAt int64
+		if err := rows.Scan(
+			&item.ID, &item.LibraryID, &item.ConnectionID, &item.ConnectionName, &item.StorageGroup, &kind,
+			&item.RemoteID, &mediaType, &item.Title, &item.NormalizedTitle, &item.Year,
+			&item.SeriesTitle, &item.SeasonNumber, &item.EpisodeNumber, &item.DurationMS,
+			&item.Path, &item.NormalizedPath, &scannedAt, &item.CanonicalID, &item.MatchStatus, &item.MatchReason,
+		); err != nil {
+			return nil, fmt.Errorf("scan server item: %w", err)
+		}
+		item.ProviderKind = providers.Kind(kind)
+		item.MediaType = providers.MediaType(mediaType)
+		item.ScannedAt = time.Unix(scannedAt, 0).UTC()
+		item.DirectIDs = []providers.ProviderID{}
+		item.SeriesIDs = []providers.ProviderID{}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate server items: %w", err)
+	}
+	if len(items) == 0 {
+		return items, nil
+	}
+	byID := make(map[string]*inventory.ServerItem, len(items))
+	ids := make([]string, 0, len(items))
+	for index := range items {
+		byID[items[index].ID] = &items[index]
+		ids = append(ids, items[index].ID)
+	}
+	idBuilder := store.builder.Select("server_item_id", "identity_scope", "namespace", "value").
+		From("server_provider_ids").OrderBy("server_item_id", "identity_scope", "namespace", "value")
+	if len(ids) <= 1_000 {
+		idBuilder = idBuilder.Where(sq.Eq{"server_item_id": ids})
+	}
+	idQuery, idArgs, err := idBuilder.ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build server provider IDs query: %w", err)
+	}
+	idRows, err := store.db.QueryContext(ctx, idQuery, idArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("query server provider IDs: %w", err)
+	}
+	defer idRows.Close()
+	for idRows.Next() {
+		var itemID, scope string
+		var providerID providers.ProviderID
+		if err := idRows.Scan(&itemID, &scope, &providerID.Namespace, &providerID.Value); err != nil {
+			return nil, fmt.Errorf("scan server provider ID: %w", err)
+		}
 		item := byID[itemID]
 		if item == nil {
 			continue
@@ -198,6 +415,364 @@ func (store *Store) ListSourceItems(ctx context.Context) ([]inventory.SourceItem
 	return items, idRows.Err()
 }
 
+func (store *Store) InventoryPage(ctx context.Context, request inventory.PageRequest) (inventory.Page, error) {
+	request = request.Normalize()
+	summary, err := store.inventorySummary(ctx, request.MediaType)
+	if err != nil {
+		return inventory.Page{}, err
+	}
+	items := []inventory.ServerItem{}
+	groups := []inventory.MediaGroup{}
+	candidates := []inventory.Candidate{}
+	total := 0
+	if request.View == inventory.PageViewReview || request.View == inventory.PageViewConflict || request.View == inventory.PageViewSuggested {
+		status := inventory.MatchStatus("")
+		if request.View == inventory.PageViewConflict {
+			status = inventory.MatchConflict
+		} else if request.View == inventory.PageViewSuggested {
+			status = inventory.MatchSuggested
+		}
+		candidates, err = store.inventoryCandidates(ctx, status, request.MediaType, request.Query, uint64(request.Limit), uint64(request.Offset))
+		if err != nil {
+			return inventory.Page{}, err
+		}
+		total, err = store.inventoryCandidateCount(ctx, status, request.MediaType, request.Query)
+	} else if request.View == inventory.PageViewAll || request.View == inventory.PageViewMatched {
+		groups, total, err = store.inventoryGroups(ctx, request)
+	} else {
+		itemBuilder := store.applyInventoryItemFilters(store.serverItemSelect(), request).
+			OrderBy("server_items.title ASC", "server_items.release_year ASC", "server_items.id ASC").
+			Limit(uint64(request.Limit)).Offset(uint64(request.Offset))
+		items, err = store.listServerItems(ctx, itemBuilder)
+		if err == nil {
+			total, err = store.inventoryItemCount(ctx, request)
+		}
+	}
+	if err != nil {
+		return inventory.Page{}, err
+	}
+	return inventory.Page{
+		Summary: summary, Items: items, Groups: groups, Candidates: candidates,
+		Pagination: inventory.Pagination{Offset: request.Offset, Limit: request.Limit, Total: total},
+	}, nil
+}
+
+func (store *Store) inventoryGroups(ctx context.Context, request inventory.PageRequest) ([]inventory.MediaGroup, int, error) {
+	base := store.builder.Select("source_matches.canonical_id").From("server_items").
+		Join("source_matches ON source_matches.server_item_id = server_items.id")
+	base = store.applyInventoryItemFilters(base, request)
+	countQuery, countArgs, err := base.RemoveColumns().Columns("COUNT(DISTINCT source_matches.canonical_id)").ToSql()
+	if err != nil {
+		return nil, 0, fmt.Errorf("build media group count query: %w", err)
+	}
+	var total int
+	if err := store.db.QueryRowContext(ctx, countQuery, countArgs...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("query media group count: %w", err)
+	}
+	groupQuery, groupArgs, err := base.
+		Columns("MIN(server_items.title) AS group_title", "MIN(server_items.release_year) AS group_year").
+		GroupBy("source_matches.canonical_id").
+		OrderBy("group_title ASC", "group_year ASC", "source_matches.canonical_id ASC").
+		Limit(uint64(request.Limit)).Offset(uint64(request.Offset)).ToSql()
+	if err != nil {
+		return nil, 0, fmt.Errorf("build media groups query: %w", err)
+	}
+	rows, err := store.db.QueryContext(ctx, groupQuery, groupArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("query media groups: %w", err)
+	}
+	canonicalIDs := make([]string, 0, request.Limit)
+	for rows.Next() {
+		var canonicalID, title string
+		var year int
+		if err := rows.Scan(&canonicalID, &title, &year); err != nil {
+			_ = rows.Close()
+			return nil, 0, fmt.Errorf("scan media group: %w", err)
+		}
+		canonicalIDs = append(canonicalIDs, canonicalID)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, fmt.Errorf("close media groups: %w", err)
+	}
+	if len(canonicalIDs) == 0 {
+		return []inventory.MediaGroup{}, total, nil
+	}
+	items, err := store.listServerItems(ctx, store.serverItemSelect().
+		Where(sq.Eq{"source_matches.canonical_id": canonicalIDs}).
+		OrderBy("connections.name ASC", "server_items.id ASC"))
+	if err != nil {
+		return nil, 0, err
+	}
+	byCanonicalID := make(map[string][]inventory.ServerItem, len(canonicalIDs))
+	for _, item := range items {
+		byCanonicalID[item.CanonicalID] = append(byCanonicalID[item.CanonicalID], item)
+	}
+	groups := make([]inventory.MediaGroup, 0, len(canonicalIDs))
+	for _, canonicalID := range canonicalIDs {
+		copies := byCanonicalID[canonicalID]
+		if len(copies) == 0 {
+			continue
+		}
+		representative := copies[0]
+		groups = append(groups, inventory.MediaGroup{
+			CanonicalID: canonicalID, MediaType: representative.MediaType, Title: representative.Title, Year: representative.Year,
+			SeriesTitle: representative.SeriesTitle, SeasonNumber: representative.SeasonNumber,
+			EpisodeNumber: representative.EpisodeNumber, Status: representative.MatchStatus, Copies: copies,
+		})
+	}
+	return groups, total, nil
+}
+
+func (store *Store) applyInventoryItemFilters(builder sq.SelectBuilder, request inventory.PageRequest) sq.SelectBuilder {
+	switch request.View {
+	case inventory.PageViewMatched:
+		builder = builder.Where(sq.Eq{"source_matches.status": []string{string(inventory.MatchAutomatic), string(inventory.MatchManual)}})
+	case inventory.PageViewUnmatched:
+		builder = builder.Where(sq.Eq{"source_matches.status": inventory.MatchUnmatched})
+	}
+	if request.MediaType != "" {
+		builder = builder.Where(sq.Eq{"server_items.media_type": request.MediaType})
+	}
+	if request.Query != "" {
+		pattern := "%" + strings.ToLower(request.Query) + "%"
+		builder = builder.Where(sq.Or{
+			sq.Expr("LOWER(server_items.title) LIKE ?", pattern),
+			sq.Expr("LOWER(server_items.series_title) LIKE ?", pattern),
+		})
+	}
+	return builder
+}
+
+func (store *Store) inventoryItemCount(ctx context.Context, request inventory.PageRequest) (int, error) {
+	builder := store.builder.Select("COUNT(*)").From("server_items").
+		LeftJoin("source_matches ON source_matches.server_item_id = server_items.id")
+	builder = store.applyInventoryItemFilters(builder, request)
+	query, args, err := builder.ToSql()
+	if err != nil {
+		return 0, fmt.Errorf("build inventory item count query: %w", err)
+	}
+	var total int
+	if err := store.db.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {
+		return 0, fmt.Errorf("query inventory item count: %w", err)
+	}
+	return total, nil
+}
+
+func (store *Store) LookupAccountItems(ctx context.Context, request inventory.LookupRequest) ([]inventory.AccountItem, error) {
+	if len(request.SourceIDs) == 0 && len(request.CanonicalIDs) == 0 {
+		return []inventory.AccountItem{}, nil
+	}
+	const batchSize = 500
+	itemsByID := make(map[string]inventory.AccountItem)
+	lookups := []struct {
+		column string
+		values []string
+	}{
+		{column: "account_items.id", values: uniqueStrings(request.SourceIDs)},
+		{column: "source_matches.canonical_id", values: uniqueStrings(request.CanonicalIDs)},
+	}
+	for _, lookup := range lookups {
+		for start := 0; start < len(lookup.values); start += batchSize {
+			end := min(start+batchSize, len(lookup.values))
+			items, err := store.listAccountItems(ctx, store.accountItemSelect().Where(sq.Eq{lookup.column: lookup.values[start:end]}))
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range items {
+				itemsByID[item.ID] = item
+			}
+		}
+	}
+	items := make([]inventory.AccountItem, 0, len(itemsByID))
+	for _, item := range itemsByID {
+		items = append(items, item)
+	}
+	sort.Slice(items, func(left, right int) bool { return items[left].ID < items[right].ID })
+	return items, nil
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
+}
+
+func (store *Store) inventorySummary(ctx context.Context, mediaType providers.MediaType) (inventory.Summary, error) {
+	summaryBuilder := store.builder.Select(
+		"COUNT(DISTINCT source_matches.canonical_id)",
+		"COUNT(source_matches.server_item_id)",
+		"COUNT(DISTINCT CASE WHEN source_matches.status IN ('automatic', 'manual') THEN source_matches.canonical_id END)",
+		"COALESCE(SUM(CASE WHEN source_matches.status IN ('automatic', 'manual') THEN 1 ELSE 0 END), 0)",
+		"COALESCE(SUM(CASE WHEN source_matches.status = 'unmatched' THEN 1 ELSE 0 END), 0)",
+		"COALESCE((SELECT MAX(scanned_at_unix) FROM account_items), 0)",
+	).From("server_items").LeftJoin("source_matches ON source_matches.server_item_id = server_items.id")
+	if mediaType != "" {
+		summaryBuilder = summaryBuilder.Where(sq.Eq{"server_items.media_type": mediaType})
+	}
+	query, args, err := summaryBuilder.ToSql()
+	if err != nil {
+		return inventory.Summary{}, fmt.Errorf("build inventory summary query: %w", err)
+	}
+	var items, copies, matched, matchedCopies, unmatched, lastScanAt int64
+	if err := store.db.QueryRowContext(ctx, query, args...).Scan(&items, &copies, &matched, &matchedCopies, &unmatched, &lastScanAt); err != nil {
+		return inventory.Summary{}, fmt.Errorf("query inventory summary: %w", err)
+	}
+	candidateBuilder := store.builder.Select(
+		"COALESCE(SUM(CASE WHEN status = 'suggested' THEN 1 ELSE 0 END), 0)",
+		"COALESCE(SUM(CASE WHEN status = 'conflict' THEN 1 ELSE 0 END), 0)",
+	).From("match_candidates")
+	if mediaType != "" {
+		candidateBuilder = candidateBuilder.
+			Join("server_items AS candidate_items ON candidate_items.id = match_candidates.left_server_item_id").
+			Where(sq.Eq{"candidate_items.media_type": mediaType})
+	}
+	candidateQuery, candidateArgs, err := candidateBuilder.ToSql()
+	if err != nil {
+		return inventory.Summary{}, fmt.Errorf("build candidate summary query: %w", err)
+	}
+	var suggested, conflicts int64
+	if err := store.db.QueryRowContext(ctx, candidateQuery, candidateArgs...).Scan(&suggested, &conflicts); err != nil {
+		return inventory.Summary{}, fmt.Errorf("query candidate summary: %w", err)
+	}
+	summary := inventory.Summary{
+		Items: int(items), Copies: int(copies), Matched: int(matched), MatchedCopies: int(matchedCopies), Suggested: int(suggested),
+		Conflicts: int(conflicts), Unmatched: int(unmatched),
+	}
+	if lastScanAt > 0 {
+		summary.LastScanAt = time.Unix(lastScanAt, 0).UTC()
+	}
+	return summary, nil
+}
+
+func (store *Store) ListMatchConflicts(ctx context.Context, limit int) ([]inventory.Candidate, error) {
+	if limit <= 0 {
+		return []inventory.Candidate{}, nil
+	}
+	return store.inventoryCandidates(ctx, inventory.MatchConflict, "", "", uint64(limit), 0)
+}
+
+func (store *Store) MatchCandidate(ctx context.Context, candidateID string) (inventory.Candidate, bool, error) {
+	queryBuilder := store.inventoryCandidateSelect("", "", "").Where(sq.Eq{"match_candidates.id": candidateID}).Limit(1)
+	candidates, err := store.loadInventoryCandidates(ctx, queryBuilder)
+	if err != nil {
+		return inventory.Candidate{}, false, err
+	}
+	if len(candidates) == 0 {
+		return inventory.Candidate{}, false, nil
+	}
+	return candidates[0], true, nil
+}
+
+func (store *Store) inventoryCandidates(ctx context.Context, status inventory.MatchStatus, mediaType providers.MediaType, searchQuery string, limit, offset uint64) ([]inventory.Candidate, error) {
+	queryBuilder := store.inventoryCandidateSelect(status, mediaType, searchQuery).
+		OrderBy("match_candidates.status ASC", "match_candidates.id ASC")
+	if limit > 0 {
+		queryBuilder = queryBuilder.Limit(limit).Offset(offset)
+	}
+	return store.loadInventoryCandidates(ctx, queryBuilder)
+}
+
+func (store *Store) inventoryCandidateSelect(status inventory.MatchStatus, mediaType providers.MediaType, searchQuery string) sq.SelectBuilder {
+	queryBuilder := store.builder.Select(
+		"match_candidates.id", "match_candidates.left_server_item_id",
+		"match_candidates.right_server_item_id", "match_candidates.status", "match_candidates.reason", "match_candidates.evidence",
+	).From("match_candidates")
+	return store.applyInventoryCandidateFilters(queryBuilder, status, mediaType, searchQuery)
+}
+
+func (store *Store) applyInventoryCandidateFilters(queryBuilder sq.SelectBuilder, status inventory.MatchStatus, mediaType providers.MediaType, searchQuery string) sq.SelectBuilder {
+	if status != "" {
+		queryBuilder = queryBuilder.Where(sq.Eq{"match_candidates.status": status})
+	}
+	if mediaType != "" || searchQuery != "" {
+		queryBuilder = queryBuilder.Join("server_items AS candidate_left ON candidate_left.id = match_candidates.left_server_item_id")
+	}
+	if mediaType != "" {
+		queryBuilder = queryBuilder.Where(sq.Eq{"candidate_left.media_type": mediaType})
+	}
+	if searchQuery != "" {
+		pattern := "%" + strings.ToLower(searchQuery) + "%"
+		queryBuilder = queryBuilder.
+			Join("server_items AS candidate_right ON candidate_right.id = match_candidates.right_server_item_id").
+			Where(sq.Or{
+				sq.Expr("LOWER(candidate_left.title) LIKE ?", pattern),
+				sq.Expr("LOWER(candidate_left.series_title) LIKE ?", pattern),
+				sq.Expr("LOWER(candidate_right.title) LIKE ?", pattern),
+				sq.Expr("LOWER(candidate_right.series_title) LIKE ?", pattern),
+			})
+	}
+	return queryBuilder
+}
+
+func (store *Store) inventoryCandidateCount(ctx context.Context, status inventory.MatchStatus, mediaType providers.MediaType, searchQuery string) (int, error) {
+	builder := store.applyInventoryCandidateFilters(
+		store.builder.Select("COUNT(*)").From("match_candidates"), status, mediaType, searchQuery,
+	)
+	query, args, err := builder.ToSql()
+	if err != nil {
+		return 0, fmt.Errorf("build inventory candidate count query: %w", err)
+	}
+	var total int
+	if err := store.db.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {
+		return 0, fmt.Errorf("query inventory candidate count: %w", err)
+	}
+	return total, nil
+}
+
+func (store *Store) loadInventoryCandidates(ctx context.Context, queryBuilder sq.SelectBuilder) ([]inventory.Candidate, error) {
+	query, args, err := queryBuilder.ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build inventory candidates query: %w", err)
+	}
+	rows, err := store.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query inventory candidates: %w", err)
+	}
+	defer rows.Close()
+	candidates := make([]inventory.Candidate, 0)
+	itemIDs := make([]string, 0)
+	for rows.Next() {
+		var candidate inventory.Candidate
+		if err := rows.Scan(
+			&candidate.ID, &candidate.LeftID, &candidate.RightID,
+			&candidate.Status, &candidate.Reason, &candidate.Evidence,
+		); err != nil {
+			return nil, fmt.Errorf("scan inventory candidate: %w", err)
+		}
+		candidates = append(candidates, candidate)
+		itemIDs = append(itemIDs, candidate.LeftID, candidate.RightID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate inventory candidates: %w", err)
+	}
+	if len(itemIDs) == 0 {
+		return candidates, nil
+	}
+	items, err := store.listServerItems(ctx, store.serverItemSelect().Where(sq.Eq{"server_items.id": itemIDs}))
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*inventory.ServerItem, len(items))
+	for index := range items {
+		byID[items[index].ID] = &items[index]
+	}
+	for index := range candidates {
+		candidates[index].Left = byID[candidates[index].LeftID]
+		candidates[index].Right = byID[candidates[index].RightID]
+	}
+	return candidates, nil
+}
+
 func nullableTimeUnix(value time.Time) any {
 	if value.IsZero() {
 		return nil
@@ -206,8 +781,8 @@ func nullableTimeUnix(value time.Time) any {
 }
 
 func (store *Store) ListManualMatches(ctx context.Context) ([]inventory.ManualLink, error) {
-	query, args, err := store.builder.Select("left_source_item_id", "right_source_item_id").From("manual_matches").
-		OrderBy("left_source_item_id", "right_source_item_id").ToSql()
+	query, args, err := store.builder.Select("left_server_item_id", "right_server_item_id").From("manual_matches").
+		OrderBy("left_server_item_id", "right_server_item_id").ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build manual matches query: %w", err)
 	}
@@ -241,8 +816,8 @@ func (store *Store) ReplaceMatchResults(ctx context.Context, result inventory.Ma
 	}
 	for _, decision := range result.Decisions {
 		query, args, err := store.builder.Insert("source_matches").
-			Columns("source_item_id", "canonical_id", "status", "reason").
-			Values(decision.SourceItemID, decision.CanonicalID, decision.Status, decision.Reason).ToSql()
+			Columns("server_item_id", "canonical_id", "status", "reason").
+			Values(decision.ServerItemID, decision.CanonicalID, decision.Status, decision.Reason).ToSql()
 		if err != nil {
 			return fmt.Errorf("build source match insert: %w", err)
 		}
@@ -252,8 +827,8 @@ func (store *Store) ReplaceMatchResults(ctx context.Context, result inventory.Ma
 	}
 	for _, candidate := range result.Candidates {
 		query, args, err := store.builder.Insert("match_candidates").Columns(
-			"id", "person_id", "left_source_item_id", "right_source_item_id", "status", "reason", "evidence",
-		).Values(candidate.ID, candidate.PersonID, candidate.LeftID, candidate.RightID, candidate.Status, candidate.Reason, candidate.Evidence).ToSql()
+			"id", "left_server_item_id", "right_server_item_id", "status", "reason", "evidence",
+		).Values(candidate.ID, candidate.LeftID, candidate.RightID, candidate.Status, candidate.Reason, candidate.Evidence).ToSql()
 		if err != nil {
 			return fmt.Errorf("build match candidate insert: %w", err)
 		}
@@ -269,8 +844,8 @@ func (store *Store) ReplaceMatchResults(ctx context.Context, result inventory.Ma
 
 func (store *Store) CreateManualMatch(ctx context.Context, leftID, rightID string, createdAt time.Time) error {
 	query, args, err := store.builder.Insert("manual_matches").
-		Columns("left_source_item_id", "right_source_item_id", "created_at_unix").
-		Values(leftID, rightID, createdAt.Unix()).Suffix("ON CONFLICT (left_source_item_id, right_source_item_id) DO NOTHING").ToSql()
+		Columns("left_server_item_id", "right_server_item_id", "created_at_unix").
+		Values(leftID, rightID, createdAt.Unix()).Suffix("ON CONFLICT (left_server_item_id, right_server_item_id) DO NOTHING").ToSql()
 	if err != nil {
 		return fmt.Errorf("build manual match insert: %w", err)
 	}
@@ -281,81 +856,17 @@ func (store *Store) CreateManualMatch(ctx context.Context, leftID, rightID strin
 }
 
 func (store *Store) InventoryView(ctx context.Context) (inventory.View, error) {
-	items, err := store.ListSourceItems(ctx)
+	items, err := store.ListAccountItems(ctx)
 	if err != nil {
 		return inventory.View{}, err
 	}
-	byID := make(map[string]*inventory.SourceItem, len(items))
-	for index := range items {
-		byID[items[index].ID] = &items[index]
-	}
-	matchQuery, matchArgs, err := store.builder.Select("source_item_id", "canonical_id", "status", "reason").From("source_matches").ToSql()
+	candidates, err := store.inventoryCandidates(ctx, "", "", "", 0, 0)
 	if err != nil {
-		return inventory.View{}, fmt.Errorf("build source matches query: %w", err)
+		return inventory.View{}, err
 	}
-	matchRows, err := store.db.QueryContext(ctx, matchQuery, matchArgs...)
+	summary, err := store.inventorySummary(ctx, "")
 	if err != nil {
-		return inventory.View{}, fmt.Errorf("query source matches: %w", err)
+		return inventory.View{}, err
 	}
-	for matchRows.Next() {
-		var itemID, status string
-		var canonicalID, reason string
-		if err := matchRows.Scan(&itemID, &canonicalID, &status, &reason); err != nil {
-			_ = matchRows.Close()
-			return inventory.View{}, fmt.Errorf("scan source match: %w", err)
-		}
-		if item := byID[itemID]; item != nil {
-			item.CanonicalID = canonicalID
-			item.MatchStatus = inventory.MatchStatus(status)
-			item.MatchReason = reason
-		}
-	}
-	if err := matchRows.Close(); err != nil {
-		return inventory.View{}, fmt.Errorf("close source matches: %w", err)
-	}
-
-	candidateQuery, candidateArgs, err := store.builder.Select(
-		"id", "person_id", "left_source_item_id", "right_source_item_id", "status", "reason", "evidence",
-	).From("match_candidates").OrderBy("status ASC", "id ASC").ToSql()
-	if err != nil {
-		return inventory.View{}, fmt.Errorf("build candidates query: %w", err)
-	}
-	candidateRows, err := store.db.QueryContext(ctx, candidateQuery, candidateArgs...)
-	if err != nil {
-		return inventory.View{}, fmt.Errorf("query candidates: %w", err)
-	}
-	defer candidateRows.Close()
-	candidates := make([]inventory.Candidate, 0)
-	for candidateRows.Next() {
-		var candidate inventory.Candidate
-		var status string
-		if err := candidateRows.Scan(&candidate.ID, &candidate.PersonID, &candidate.LeftID, &candidate.RightID, &status, &candidate.Reason, &candidate.Evidence); err != nil {
-			return inventory.View{}, fmt.Errorf("scan candidate: %w", err)
-		}
-		candidate.Status = inventory.MatchStatus(status)
-		candidate.Left = byID[candidate.LeftID]
-		candidate.Right = byID[candidate.RightID]
-		candidates = append(candidates, candidate)
-	}
-
-	summary := inventory.Summary{Items: len(items)}
-	for _, item := range items {
-		if item.ScannedAt.After(summary.LastScanAt) {
-			summary.LastScanAt = item.ScannedAt
-		}
-		switch item.MatchStatus {
-		case inventory.MatchAutomatic, inventory.MatchManual:
-			summary.Matched++
-		case inventory.MatchUnmatched:
-			summary.Unmatched++
-		}
-	}
-	for _, candidate := range candidates {
-		if candidate.Status == inventory.MatchConflict {
-			summary.Conflicts++
-		} else {
-			summary.Suggested++
-		}
-	}
-	return inventory.View{Summary: summary, Items: items, Candidates: candidates}, candidateRows.Err()
+	return inventory.View{Summary: summary, Items: items, Candidates: candidates}, nil
 }

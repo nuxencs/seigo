@@ -8,19 +8,19 @@ web
 
 ## Stack
 
-Go backend and React with TypeScript frontend. The production frontend is embedded in one Go binary. SQLite is the default database, with PostgreSQL as a first-class option. The user selected this stack.
+Go 1.27 backend with Chi and `encoding/json/v2`. React and TypeScript frontend with TanStack Router, Query, Form, and Table, Tailwind CSS, and Motion. The production frontend is embedded in one Go binary. SQLite is the default database, with PostgreSQL as a first-class option. The user selected this stack.
 
 ## Users
 
-The primary user is an experienced self-hosted media-stack operator who already runs one or more Plex, Jellyfin, or Emby servers, often with tools such as Radarr and Sonarr. One Operator administers each `seigo` installation. The Operator maps several existing media-server accounts into canonical Person identities.
+The primary user is an experienced self-hosted media-stack administrator who already runs one or more Plex, Jellyfin, or Emby servers, often with tools such as Radarr and Sonarr. One administrator manages each `seigo` installation. The administrator maps several existing media-server accounts to People.
 
 ## Product Purpose
 
-`seigo` keeps current movie and episode playback state consistent across Plex, Jellyfin, and Emby. It replaces fragile import and export workflows with a safe first-sync preview, explicit conflict handling, and an inspectable record of every observation and write. Success means an Operator can configure, understand, and repair synchronization without editing configuration files or reading raw logs.
+`seigo` keeps current movie and episode playback state consistent across Plex, Jellyfin, and Emby. It replaces fragile import and export workflows with a safe first-sync preview, explicit conflict handling, and a clear activity record. Success means an administrator can configure, understand, and repair synchronization without editing configuration files or reading raw logs.
 
 ## Positioning
 
-`seigo` treats synchronization as an explainable, reversible operational workflow. Strong identity evidence permits automatic work. Weak or conflicting evidence enters a visible review queue. A temporary Operator-selected baseline seeds each Person, then trustworthy recent actions determine current state without a permanent master server.
+`seigo` treats synchronization as an explainable, reversible workflow. Strong identity evidence permits automatic work. Weak or conflicting evidence enters a visible review list. An administrator selects a starting server for each Person, then trustworthy recent actions determine current state without a permanent master server.
 
 ## Operating Context
 
@@ -28,18 +28,19 @@ The primary user is an experienced self-hosted media-stack operator who already 
 - One or more Plex, Jellyfin, or Emby connections.
 - Docker image or bare-metal binary deployment.
 - SQLite without an external service, or PostgreSQL.
-- Browser-based setup, daily health checks, conflict review, and activity inspection.
-- Webhooks as an optional fast path, incremental polling as the universal fallback, periodic reconciliation, and manual runs.
+- Browser-based setup and occasional exception handling.
+- Automatic checks after startup, configurable polling, periodic full scans, retry with backoff, optional provider webhooks, manual checks, and problem notifications.
 
 ## Capabilities and Constraints
 
-- One built-in Operator account. No self-registration or viewer accounts.
+- One built-in administrator account. No self-registration or viewer accounts.
 - Multiple canonical Persons, each mapped to one or more remote media-server accounts.
 - Movies and episodes only in V1.
 - Current `unwatched`, `in_progress`, and `watched` state, resume position, duration, explicit unwatch, rewatch transitions, and best-effort last-played time.
-- Preview and explicit apply for initial baseline synchronization.
+- Preview and explicit apply for initial synchronization from a selected starting server.
 - Append-only Observation journal plus a transactional current-state projection.
-- Provider ID and episode identity first, normalized path as secondary evidence, and title with year for suggestions only.
+- Episodes match by a shared series ID plus season and episode coordinates. Comparable series-ID conflicts require review. Exact paths can override metadata conflicts only for servers in the same configured shared storage group. Direct episode IDs remain diagnostic metadata and do not create or veto episode matches.
+- Media identity and manual matches are global across People. Account playback state and synchronization remain Person-scoped.
 - Manual matches are durable. Identifier conflicts block automatic writes.
 - Configurable schedules and safety thresholds with documented defaults and bounds.
 - No exact play-count or authoritative historical-play synchronization.

@@ -24,6 +24,7 @@ type plexGUID struct {
 
 type plexMediaItem struct {
 	RatingKey            string     `json:"ratingKey"`
+	GUID                 string     `json:"guid"`
 	Type                 string     `json:"type"`
 	Title                string     `json:"title"`
 	Year                 int        `json:"year"`

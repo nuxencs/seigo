@@ -26,8 +26,8 @@ export function LoginPage({ onComplete }: LoginPageProps) {
 
   return (
     <AuthLayout
-      title="Return to continuity"
-      description="Sign in with the local Operator account for this seigo installation."
+      title="Sign in"
+      description="Use the administrator account for this seigo installation."
     >
       <CredentialsForm action="Sign in" busy={busy} error={error} onSubmit={login} />
     </AuthLayout>

@@ -1,286 +1,384 @@
 ---
 name: seigo
-description: A calm broadcast continuity board for safe playback synchronization.
+description: A compact, calm admin interface for watch-state synchronization.
 colors:
-  ink: "#071b2b"
-  ink-soft: "#344a58"
-  paper: "#f7f9f8"
-  field: "#edf1f2"
-  line: "#aebcc2"
-  line-soft: "#d2dcdf"
-  broadcast-blue: "#0b4ccb"
-  broadcast-blue-deep: "#062745"
-  signal-cyan: "#00a9c0"
-  safety-amber: "#bb6800"
-  safety-amber-soft: "#fff4dc"
-  focus-orange: "#ec8800"
-  success-green: "#08755b"
-  danger-red: "#a32e0b"
-  control-white: "#ffffff"
+  sidebar: "#26343d"
+  sidebar-dark: "#1f2a31"
+  sidebar-text: "#c9d2d7"
+  surface: "#ffffff"
+  surface-muted: "#f7f8fa"
+  page: "#eef1f4"
+  line: "#d5dce1"
+  line-strong: "#b9c3ca"
+  text: "#263238"
+  text-muted: "#667681"
+  blue: "#3c7fb1"
+  blue-dark: "#2f668f"
+  blue-soft: "#e7f1f8"
+  green: "#2f8f5b"
+  green-soft: "#e8f5ed"
+  amber: "#a96812"
+  amber-soft: "#fff4df"
+  red: "#b0443b"
+  red-soft: "#fbecea"
+  focus-ring: "#0f6fae"
+  tag-neutral: "#e9edf0"
+  tag-neutral-text: "#4f606a"
+  provider-plex: "#d89b17"
+  provider-jellyfin: "#7654b9"
+  provider-emby: "#38a058"
 typography:
-  display:
-    fontFamily: "Archivo Variable, Arial Narrow, sans-serif"
-    fontSize: "clamp(2.6rem, 5vw, 5.5rem)"
-    fontWeight: 700
-    lineHeight: 0.9
-    letterSpacing: "-0.075em"
-    fontVariation: "\"wdth\" 76"
   headline:
-    fontFamily: "Archivo Variable, Arial Narrow, sans-serif"
-    fontSize: "1.7rem"
-    fontWeight: 700
-    lineHeight: 1
-    letterSpacing: "-0.05em"
-  title:
-    fontFamily: "Archivo Variable, Arial Narrow, sans-serif"
-    fontSize: "1.25rem"
-    fontWeight: 700
+    fontFamily: "Archivo Variable, Inter, system-ui, sans-serif"
+    fontSize: "1.55rem"
+    fontWeight: 650
     lineHeight: 1.2
-    letterSpacing: "-0.04em"
+    letterSpacing: "-0.02em"
+  title:
+    fontFamily: "Archivo Variable, Inter, system-ui, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 650
+    lineHeight: 1.45
+    letterSpacing: "normal"
   body:
-    fontFamily: "Archivo Variable, Arial Narrow, sans-serif"
-    fontSize: "0.92rem"
+    fontFamily: "Archivo Variable, Inter, system-ui, sans-serif"
+    fontSize: "14px"
     fontWeight: 400
-    lineHeight: 1.55
+    lineHeight: 1.45
     letterSpacing: "normal"
   label:
-    fontFamily: "Archivo Variable, Arial Narrow, sans-serif"
-    fontSize: "0.68rem"
-    fontWeight: 720
-    lineHeight: 1.2
-    letterSpacing: "0.06em"
+    fontFamily: "Archivo Variable, Inter, system-ui, sans-serif"
+    fontSize: "0.78rem"
+    fontWeight: 600
+    lineHeight: 1.45
+    letterSpacing: "normal"
 rounded:
   square: "0"
-  field: "1px"
-  control: "2px"
+  control: "3px"
+  pill: "11px"
   round: "50%"
 spacing:
-  xs: "0.45rem"
-  sm: "0.7rem"
-  md: "1rem"
-  lg: "1.4rem"
-  xl: "2rem"
+  xxs: "0.3rem"
+  xs: "0.55rem"
+  sm: "0.75rem"
+  md: "0.9rem"
+  lg: "1rem"
+  xl: "1.5rem"
 components:
   button-primary:
-    backgroundColor: "{colors.broadcast-blue}"
-    textColor: "{colors.control-white}"
+    backgroundColor: "{colors.blue}"
+    textColor: "{colors.surface}"
     typography: "{typography.label}"
     rounded: "{rounded.control}"
-    padding: "0.72rem 1.15rem"
-    height: "46px"
+    padding: "0.42rem 0.8rem"
+    height: "35px"
   button-primary-hover:
-    backgroundColor: "#083da4"
-    textColor: "{colors.control-white}"
+    backgroundColor: "{colors.blue-dark}"
+    textColor: "{colors.surface}"
     rounded: "{rounded.control}"
   button-secondary:
-    backgroundColor: "transparent"
-    textColor: "{colors.ink}"
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
     typography: "{typography.label}"
     rounded: "{rounded.control}"
-    padding: "0.72rem 1.15rem"
-    height: "46px"
-  button-danger:
-    backgroundColor: "#9c310e"
-    textColor: "{colors.control-white}"
+    padding: "0.42rem 0.8rem"
+    height: "35px"
+  button-compact:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
     typography: "{typography.label}"
     rounded: "{rounded.control}"
-    padding: "0.45rem 0.7rem"
-    height: "36px"
+    padding: "0.32rem 0.65rem"
+    height: "30px"
+  icon-button:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+    size: "32px"
   input:
-    backgroundColor: "{colors.control-white}"
-    textColor: "{colors.ink}"
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
     typography: "{typography.body}"
-    rounded: "{rounded.field}"
-    padding: "0 0.75rem"
-    height: "44px"
+    rounded: "{rounded.control}"
+    padding: "0.4rem 0.55rem"
+    height: "35px"
   navigation-active:
-    backgroundColor: "{colors.broadcast-blue}"
-    textColor: "{colors.control-white}"
-    typography: "{typography.label}"
+    backgroundColor: "{colors.sidebar-dark}"
+    textColor: "{colors.surface}"
+    typography: "{typography.body}"
     rounded: "{rounded.square}"
-    height: "58px"
-  state-chip:
-    backgroundColor: "{colors.control-white}"
-    textColor: "{colors.ink}"
+    height: "42px"
+  state-tag:
+    backgroundColor: "{colors.tag-neutral}"
+    textColor: "{colors.tag-neutral-text}"
     typography: "{typography.label}"
-    rounded: "{rounded.square}"
-    padding: "0.48rem 0.65rem"
+    rounded: "{rounded.pill}"
+    padding: "0.14rem 0.5rem"
+    height: "22px"
   panel:
-    backgroundColor: "{colors.paper}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.square}"
-    padding: "1.4rem"
-  provider-badge:
-    backgroundColor: "{colors.broadcast-blue}"
-    textColor: "{colors.control-white}"
-    rounded: "{rounded.square}"
-    size: "42px"
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+    padding: "0.9rem"
 ---
 
 # Design System: seigo
 
 ## Overview
 
-**Creative North Star: "The Broadcast Continuity Board"**
+**Creative North Star: "The Quiet Admin Console"**
 
-seigo looks like an operational broadcast console built for continuity work. A mineral-white work surface sits beside a deep ink control rail. Strong blue fields mark active routes and actions, cyan traces healthy synchronization, and amber isolates decisions that need human attention.
+seigo is a compact self-hosted media administration interface. It follows the familiar structure of tools such as Sonarr and Radarr: a stable dark sidebar, a theme-aware work area, small controls, clear tables, and direct status text. The interface supports quick checks and occasional exception handling. It does not compete with the work.
 
-The system is dense but calm. Fine grid lines, compact labels, clipped controls, and narrow headings turn provider state into an inspectable board instead of a generic dashboard. Color and motion carry operational meaning, while explicit text and icons keep every state readable without color alone.
+Routine health stays quiet. The Overview starts with current system status, then shows counts, configured servers, and recent activity. Strong color and urgent language appear only when an item needs attention. Panels, rows, and form groups provide structure without large type or decorative effects.
 
 **Key Characteristics:**
 
-- Mineral paper and cool field surfaces with dark ink structure.
-- Broadcast blue for action, signal cyan for continuity, and safety amber for review.
-- Compressed Archivo headings paired with compact operational labels.
-- Square panels, fine dividers, and small-radius controls.
-- Responsive tables and matrices that preserve relationships before they stack.
+- Compact type and controls for an experienced administrator.
+- Dark desktop sidebar with light and dark workspace themes.
+- Theme-aware panels with thin borders and low shadows.
+- Muted blue actions, quiet green success, amber warnings, and red problems.
+- Status-first information order with plain, specific labels.
+- One shared top bar for global system status on every page.
+- Horizontal, scrollable navigation on narrow screens.
 
 ## Colors
 
-The palette combines a cool mineral neutral field with controlled broadcast signals. Blue carries interaction, cyan carries continuity, and amber carries uncertainty.
+The palette uses cool blue-gray neutrals for most of the interface. Semantic color stays soft in routine states and becomes stronger only for actions or exceptions.
 
 ### Primary
 
-- **Broadcast Blue** (`broadcast-blue`): Primary actions, active navigation, selection, and operational emphasis.
-- **Deep Broadcast Field** (`broadcast-blue-deep`): Dark console regions, ledger headers, and gated action zones.
+- **Action Blue** (`blue`): Primary buttons, running state dots, and selected segmented controls.
+- **Action Blue Dark** (`blue-dark`): Links, primary-button hover, and selected-control borders.
+- **Action Blue Soft** (`blue-soft`): Running, checking, observation, preview, and applying backgrounds.
 
 ### Secondary
 
-- **Signal Cyan** (`signal-cyan`): Synchronized routes, live state, provider differentiation, and small directional accents.
+- **Healthy Green** (`green`): Healthy dots, completed events, available servers, and successful counts.
+- **Healthy Green Soft** (`green-soft`): Healthy panels, success messages, and positive state tags.
 
 ### Tertiary
 
-- **Safety Amber** (`safety-amber`): Review states, blocked decisions, and operator safeguards.
-- **Safety Amber Wash** (`safety-amber-soft`): Background support for amber warnings without turning the whole surface into an alert.
-- **Success Green** (`success-green`): Applied, automatic, and completed states.
-- **Danger Red** (`danger-red`): Failed writes, destructive choices, and identity conflicts.
-- **Focus Orange** (`focus-orange`): The universal visible keyboard focus outline.
+- **Attention Amber** (`amber`): Warning icons and counts that need review.
+- **Attention Amber Soft** (`amber-soft`): Warning messages and pending or suggested state tags.
+- **Problem Red** (`red`): Failed, degraded, blocked, and destructive states.
+- **Problem Red Soft** (`red-soft`): Error messages and problem state tags.
+- **Plex Gold** (`provider-plex`): Plex provider icons only.
+- **Jellyfin Purple** (`provider-jellyfin`): Jellyfin provider icons only.
+- **Emby Green** (`provider-emby`): Emby provider icons only.
 
 ### Neutral
 
-- **Console Ink** (`ink`): Primary text, the control rail, strong borders, and provider marks.
-- **Soft Ink** (`ink-soft`): Explanatory copy and secondary metadata.
-- **Mineral Paper** (`paper`): Main panels and stable content surfaces.
-- **Console Field** (`field`): Page background behind resources and ledgers.
-- **Structural Line** (`line`): Panel edges and major divisions.
-- **Soft Line** (`line-soft`): Row separators and internal grids.
-- **Control White** (`control-white`): Inputs, quiet controls, and high-contrast text on dark fields.
+- **Sidebar Blue-Gray** (`sidebar`): Desktop sidebar and authentication summary.
+- **Sidebar Active** (`sidebar-dark`): The selected desktop navigation item.
+- **Sidebar Text** (`sidebar-text`): Default navigation labels.
+- **White Surface** (`surface`): Panels, controls, table rows, and the top bar.
+- **Muted Surface** (`surface-muted`): Panel footers, subdued rows, and secondary fills.
+- **Page Gray** (`page`): The workspace background.
+- **Divider** (`line`): Panel borders and row separators.
+- **Strong Divider** (`line-strong`): Form controls and table headers.
+- **Primary Text** (`text`): Headings, values, and normal content.
+- **Muted Text** (`text-muted`): Descriptions, metadata, helper text, and timestamps.
+- **Focus Blue** (`focus-ring`): The universal visible keyboard focus outline.
+- **Neutral Tag** (`tag-neutral`): Default status-tag background.
+- **Neutral Tag Text** (`tag-neutral-text`): Default status-tag text.
+
+### Dark Theme
+
+The top-bar theme control cycles through system, light, and dark preferences. Store the explicit preference locally. System mode follows `prefers-color-scheme` and updates while the app is open. The dark palette uses near-black blue-gray pages, lighter blue-gray panels, visible dividers, and lighter semantic text. Provider brand colors do not change. All controls set the matching browser `color-scheme`.
 
 ### Named Rules
 
-**The Signal Rarity Rule.** Use broadcast blue for action and active position. Reserve signal cyan for routes, synchronization, and live continuity marks.
+**The Healthy Is Quiet Rule.** Use a small green dot, a soft green fill, or a short positive tag for routine health. Do not make healthy state louder than the task content.
 
-**The State Has Two Channels Rule.** Pair each status color with text, an icon, a border, or a shape. Color never carries status alone.
+**The Exception Color Rule.** Use amber for review and red for blocked, failed, degraded, or destructive state. Keep both colors out of routine decoration.
+
+**The Color Plus Words Rule.** Every status needs a written label. Use an icon, dot, border, or fill as support, never as the only signal.
 
 ## Typography
 
-**Display Font:** Archivo Variable (with Arial Narrow and sans-serif fallbacks)  
-**Body Font:** Archivo Variable (with Arial Narrow and sans-serif fallbacks)  
-**Label/Mono Font:** Archivo Variable for labels; the platform monospace stack for provider identifiers and evidence values.
+**Display Font:** Not used in the admin interface.
 
-**Character:** One variable sans family keeps the interface direct and technical. Compressed, tightly tracked headings provide the broadcast character; body text stays at normal width and spacing for legibility.
+**Body Font:** Archivo Variable (with Inter, system-ui, and sans-serif fallbacks)
+
+**Label/Mono Font:** Archivo Variable for labels; the platform monospace stack for identifiers and diagnostic values.
+
+**Character:** Typography is compact and plain. Weight, spacing, borders, and grouping create hierarchy. Large editorial type and compressed display styling do not belong in the admin interface.
 
 ### Hierarchy
 
-- **Display** (700, `clamp(2.6rem, 5vw, 5.5rem)`, 0.9): Resource-page titles and major operational declarations.
-- **Headline** (700, `1.7rem`, 1): Panel and console headings.
-- **Title** (700, `1.25rem`, 1.2): Section titles, ledger headings, and named entities.
-- **Body** (400, `0.92rem`, 1.55): Explanations, instructions, and page context.
-- **Label** (720, `0.68rem`, `0.06em`, uppercase when it names a state or control group): Status, units, metadata, and compact controls.
+- **Headline** (650, `1.55rem`, 1.2): Page titles such as Overview and Settings.
+- **Title** (650, `1rem`, 1.45): Panel headings, health titles, and list section names.
+- **Small Title** (650, `0.95rem`, 1.45): Row headings and named records.
+- **Body** (400, `14px`, 1.45): Default desktop content and descriptions. It becomes 13px at narrow mobile widths.
+- **Label** (600, `0.78rem`, normal case): Form labels, buttons, and compact metadata labels.
+- **Table Label** (650, `0.67rem`, `0.025em`, uppercase): Column headings only.
+- **Code** (400, `0.78rem`): Provider identifiers and diagnostic values.
 
 ### Named Rules
 
-**The Compression Rule.** Compress display headings to 76% width and use tight negative tracking. Keep body text at normal width and tracking.
+**The Small Type Rule.** Keep page titles near 1.55rem and panel titles near 1rem. Build hierarchy with weight and grouping, not oversized headings.
 
-**The Operational Label Rule.** Uppercase only short state, unit, and category labels. Use sentence case for actions and explanatory copy.
+**The Sentence Case Rule.** Use sentence case for buttons, navigation, panel titles, and form labels. Reserve uppercase for table headings and short product metadata.
 
 ## Layout
 
-The desktop application uses a fixed 164px control rail, an 88px system status line, and a fluid workspace. Primary resource pages use fluid padding from 1.5rem to 3rem. Forms and lists use asymmetric two-column grids when the task benefits from persistent context. The continuity view gives the provider matrix the flexible area and keeps a 320px activity cue sheet beside it.
+The desktop shell uses a fixed 216px sidebar and a shared 64px shell-header height for both the sidebar brand and sticky top bar. Their bottom dividers form one continuous line. The page area has a 1500px maximum width, centered alignment, and 1.5rem padding. The sidebar keeps the product, all main destinations, and build metadata in stable positions. The shared top bar shows global system status on every page and keeps the main page action visible. Page headings stay in the page content and do not replace the global status.
 
-The spacing rhythm is compact and modular. Small control gaps use the `xs` and `sm` steps. Rows and cells use `md`; panels use `lg`; page-level separation uses `xl`. Fine one-pixel divisions preserve alignment across cards, tables, ledgers, and channel lanes.
+Content uses simple panels and practical grids. Overview uses a three-item summary strip followed by two columns for servers and recent activity. Settings uses two columns. Forms use up to three columns. Dense records use rows and tables with horizontal scrolling when their relationships must remain intact.
 
-At 1120px, the activity cue sheet moves below the matrix. At 1050px, resource forms and lists become one column. At 860px, the left rail becomes a fixed 66px bottom navigation bar and page headers simplify. At 560px, multi-column operational controls stack, while provider relationships either use a compact three-channel grid or horizontal access where needed. A 360px adjustment reduces navigation icons only.
+At 1100px, Overview and Settings become one column, and dense rows simplify. At 820px, the sidebar moves to the top of the page. Its navigation becomes a single horizontal row with `overflow-x: auto`; items keep their full labels and do not wrap. The active marker moves from the left edge to the bottom edge. The top bar becomes static, page padding reduces to 1rem, and multi-column forms stack. At 560px, the base type becomes 13px, summary items become one column, and controls stack where needed.
 
-**The Relationship Before Stack Rule.** Preserve provider-to-person relationships as a grid for as long as the viewport permits. Stack task controls before breaking the data relationship.
+**The Stable Desktop Shell Rule.** Keep the 216px sidebar and shared 64px shell-header height on desktop. Do not replace them with floating or decorative navigation.
+
+**The Shared Status Rule.** Use the top bar for global system status on every page. Keep page titles and page-specific feedback in the content area. Do not repeat a page title in the top bar.
+
+**The Scroll, Do Not Squeeze Rule.** On mobile, preserve all navigation items in one horizontal scroll row. Do not hide destinations, wrap labels, or convert navigation to an icon-only bar.
 
 ## Elevation & Depth
 
-The system is flat by default. Paper and field tones, one-pixel borders, inset grid patterns, and dark control fields create depth. Soft ambient shadows appear only on primary actions and a small number of priority surfaces. Active route pulses add local depth without lifting whole panels.
+The interface uses one low elevation family. Panels and summary strips use thin gray borders with a soft `0 2px 8px` shadow at 5% to 6% opacity. The sticky top bar uses the same shadow at 8% opacity. Most depth comes from the page-gray background, white panels, muted panel footers, and row dividers. Buttons do not lift or move on hover.
 
 ### Shadow Vocabulary
 
-- **Action Rest** (`box-shadow: 0 5px 14px rgb(7 27 43 / 20%)`): Primary actions at rest.
-- **Action Hover** (`box-shadow: 0 7px 18px rgb(7 27 43 / 25%)`): Primary actions during pointer hover.
-- **Priority Surface** (`box-shadow: 0 8px 22px rgb(7 27 43 / 12%)`): A focused setup or decision surface that must sit above a grid.
+- **Panel Low** (`box-shadow: 0 2px 8px rgb(43 56 64 / 6%)`): Standard content panels.
+- **Summary Low** (`box-shadow: 0 2px 8px rgb(43 56 64 / 5%)`): Overview summary strips.
+- **Top Bar** (`box-shadow: 0 2px 8px rgb(32 43 49 / 8%)`): Sticky desktop status and action bar.
 
 ### Named Rules
 
-**The Flat Console Rule.** Keep ordinary panels and rows flat. Use borders and tonal changes first; reserve shadows for primary actions and priority surfaces.
+**The Low Elevation Rule.** Use only the low `0 2px 8px` shadow family. Do not add strong, colored, offset, or hover-lift shadows.
 
 ## Shapes
 
-The form language is clipped and technical. Major panels, tables, chips, segmented controls, and navigation stay square. Text fields use a near-square 1px radius; standard buttons and icon controls use a restrained 2px radius. Circles belong to signal lights, route nodes, and timeline markers. Dashed diamonds mark absent or unresolved routes.
+The common corner radius is 3px. It applies to panels, buttons, icon buttons, fields, messages, provider icons, and small nested cards. State tags use an 11px pill radius because their 22px height makes them compact status capsules. Status and event markers are circles. Segmented controls use 3px only on the outside corners.
 
-**The Signal Shape Rule.** Use circles for live or aligned state, diamonds for blocked or missing state, and lines for routes. Do not round general containers.
+**The Small Radius Rule.** Use 3px for interactive controls and content containers. Use pills only for short status tags and circles only for status markers.
 
 ## Components
 
-Components feel precise, compact, and inspectable. Their states use clear borders, text, and icons in addition to color.
+Components are small, direct, and consistent. Lucide is the interface icon pack. Standard controls use 15px Lucide icons and 3px corners. State changes use borders and fills without movement.
 
 ### Buttons
 
-- **Shape:** Clipped control corners (`control`, 2px) with a 46px standard minimum height.
-- **Primary:** Broadcast blue field, white text, bold label weight, and `0.72rem 1.15rem` padding.
-- **Hover / Focus:** Hover deepens the blue, lifts by 1px, and increases the ambient shadow. Keyboard focus uses the universal 3px focus-orange outline with a 3px offset.
-- **Secondary / Ghost:** Transparent field, ink border, and ink text. Compact actions use a 36px minimum height and `0.45rem 0.7rem` padding.
-- **Danger:** Dark red field and white text. Use only after an explicit destructive confirmation state.
+- **Shape:** 3px radius and 35px height. Compact buttons use a 30px height.
+- **Primary:** Action blue background, dark-blue border, white text, and `0.42rem 0.8rem` padding.
+- **Hover / Focus:** Hover changes primary buttons to dark blue. Secondary buttons use a slightly darker border and pale gray fill. Keyboard focus uses a 2px blue outline with a 2px offset.
+- **Secondary:** White surface, strong gray border, and primary text.
+- **Danger:** Problem red background, dark-red border, and white text. Show it only in a clear confirmation flow. A trash icon button uses problem-red text and border before confirmation.
+- **Icon Button:** 32px square by default, 30px beside compact actions, and 35px beside fields. Use a 3px radius, 15px icon, and a standard divider border. Every icon-only button needs an accessible name and a short hover title. Use icon-only actions for familiar, repeated row controls. Keep text on consequential or uncommon actions.
+- **Disabled:** Use reduced opacity and the not-allowed cursor. A disabled control must never retain the hand cursor.
 
 ### Chips
 
-- **Style:** Square, compact labels with a one-pixel semantic border, white or pale tonal background, and uppercase state text.
-- **State:** Ready and informational chips use ink or blue. Attention chips use amber with a pale wash. Completed and failed variants use green and red.
+- **Style:** Compact state tags use a 22px minimum height, 11px radius, `0.14rem 0.5rem` padding, and 0.68rem text.
+- **State:** Green is good or completed. Blue is running or informational. Amber is pending or needs review. Red is blocked, failed, or degraded. Each tag contains a clear state word.
 
 ### Cards / Containers
 
-- **Corner Style:** Square (`square`, 0).
-- **Background:** Mineral paper over the console field. Dark blue fields identify gated or high-authority regions.
-- **Shadow Strategy:** Flat by default. Only priority surfaces use the ambient priority shadow.
-- **Border:** One-pixel structural lines outside; soft lines between rows and cells.
-- **Internal Padding:** `md` for rows and cells, `lg` for panels, and `xl` for spacious empty states.
+- **Corner Style:** Small 3px radius.
+- **Background:** White over the page-gray workspace. Use the muted surface for panel footers and subordinate rows.
+- **Shadow Strategy:** Low elevation only.
+- **Border:** One-pixel divider border outside and between rows.
+- **Internal Padding:** Most panel content uses 0.75rem to 0.9rem. Page sections use a 1rem vertical rhythm.
 
 ### Inputs / Fields
 
-- **Style:** White field, ink text, a structural gray stroke, near-square corners (`field`, 1px), and a 44px standard height.
-- **Focus:** Universal 3px focus-orange outline with a 3px offset.
-- **Error / Disabled:** Error messages use an amber border and wash with explicit text. Disabled primary actions shift to a muted blue-gray and remove the shadow.
+- **Style:** 35px minimum height, white background, strong divider border, 3px radius, and `0.4rem 0.55rem` padding.
+- **Focus:** A 2px blue outline with a 2px offset.
+- **Error / Disabled:** Put field errors in problem red text. Use a pale red message panel for form-level errors. Disabled controls keep their layout and use 0.58 opacity.
+- **Grouped Units:** Join the input and unit label with shared outside 3px corners and no internal gap.
 
 ### Navigation
 
-Desktop navigation is a dark 164px rail with 58px links. The active item uses broadcast blue plus a cyan leading rule. Hover uses a darker ink surface. At 860px and below, navigation becomes a fixed 66px bottom bar; the cyan rule moves to the top edge and labels switch to compact names.
+Desktop navigation is a 216px dark sidebar. Links are 42px high with 17px Lucide icons and full labels. The active link uses the darker sidebar surface, white text, a light-blue 3px left marker, and a light-blue icon. Use Lucide `ScanSearch` for Matches. Use the short `Sync` label for initial sync. On mobile, the brand remains above a horizontal scroll row. Links keep full labels, and the active marker becomes a light-blue 3px bottom border.
 
-### Continuity Matrix
+The authenticated shell stays mounted during route changes. Move one shared Motion layout marker between active links instead of recreating the sidebar. Each route page enters with a short 8px upward movement and fade. The status dot animates when its state changes. The server add form animates open and closed. Disable page-entry and layout movement when the user requests reduced motion.
 
-The signature matrix maps Person lanes across three provider channels. Dark, blue, and cyan provider marks establish the channels. Fine grid lines carry alignment; cyan circles show mapped routes; dashed diamonds and dashed lines show missing routes. A separate legend always explains the marks.
+### Health Panel
 
-### Activity Ledger
+The Overview health panel is the first content block. It combines a written state, short detail, last-check time, and next-check time. Healthy, checking, attention, and degraded states use the matching soft semantic surface. The status is also present in the top bar. Routine healthy state stays concise; exceptions explain what needs attention.
 
-Activity appears as ordered rows or a vertical cue line. A bordered icon, timestamp, direct title, detail, and explicit event metadata make each observation traceable. Failed and blocked items use red support while retaining their written state.
+### Summary Strip
+
+The Overview summary strip shows a small icon, a plain label, and a tabular numeric value. Use three equal columns on desktop, two columns below 820px, and one column below 560px. Use semantic value color only when the value itself is an exception or success signal.
+
+### Tables and Compact Lists
+
+Tables use 0.78rem body text, 0.67rem uppercase headers, 36px headers, and rows with at least 44px content height. Compact lists use 54px rows. Keep timestamps and numeric values tabular. Long diagnostic content can wrap, but the primary record name and result stay easy to scan. Paginated media tables show 50 rows at a time. Put the visible range, a bounded direct page field, and First, Previous, Next, and Last icon controls in a muted panel footer. Keep the scroll position when the page changes so rapid review does not force the user back to the top. Stack this footer on narrow screens.
+
+### Match Review
+
+Use the action label **Scan and match** for the combined library scan and identity-match task. While it runs, use **Scanning and matching...**, disable duplicate actions, and keep the running state visible after reload. Store one authoritative scan state across all cached views. When a fresh response reports completion, update every cached view before the user changes filters. A long-running task belongs to the system, not to one browser session.
+
+Start the page with six clickable views: Needs review, Conflicts, Suggested, Unmatched, Matched media, and All media. Use six columns on wide desktop, three below 1200px, and two below 560px. Default to Needs review, which combines suggested and conflicting records. Use semantic accents: amber for review, red for conflicts, blue for suggestions, gray for unmatched, green for matched, and blue for the complete inventory. Put the media filter with the page action. Keep the selected view, media filter, and current page in the URL. Summary counts must follow the selected media type and remain stable while another view loads. The Overview Needs review count uses the same conflict-plus-suggestion definition. Each review row contains a fixed-width written state tag, the item, both server sources, strong identity evidence, and a compact Approve action. Matching is global because it identifies server items, not People. Group Matched media and All media by canonical ID before server-side pagination. Their summary values count media groups and retain server-item counts as secondary data. Opening a group lists every server item and its identity metadata. Keep Unmatched as individual server items because grouping those records would imply an identity that matching has not established. Do not show matched media on the first load.
+
+The Activity page uses server-side All, Playback, Problems, and Checks filters. Show 50 records per page with an exact, indexed total. Use the shared pagination bar with first, previous, direct-page, next, and last controls. Keep the table and its headers mounted while filters load. Use fixed column widths so filter changes do not move the table structure. Use row-shaped skeletons for initial list and table loads. Skeletons preserve expected row height, use a slow diagonal CSS shimmer, and never replace background refreshes that already have usable content. Match skeleton geometry to the destination row. Match review, unmatched media, and grouped media use distinct structures. Do not load Motion only for a repeated skeleton effect.
+
+Use the shared toast viewport for transient action results, such as saved settings, completed checks, copied URLs, and mutation failures. Keep persistent page-load and query errors inline because they describe missing or stale page content. Toasts must not change document layout, must remain visible above modal dialogs, and must support manual dismissal. Multiple desktop notifications form a compact layered stack and expand vertically on hover or keyboard focus. Touch layouts show the full vertical stack. Use a short decelerating arrival, a faster exit, and a reduced-motion alternative.
+
+When a button changes between idle and working states, transition its icon, label, and occupied size as one control. Keep the transition below 250ms, preserve the disabled treatment, and use a rotating WorkingIcon only while work is active. Apply the same pattern to checks, scans, saves, previews, account setup, and destructive confirmations.
+
+### Account Link Suggestions
+
+On People, suggest exact normalized display-name matches only when the accounts come from different servers. If all accounts are unmapped, let the administrator edit the proposed Person name and create the Person and mappings in one approval. If one account already belongs to a Person, propose linking the remaining accounts to that Person. Do not create an approval when accounts already belong to different People or when one server has multiple same-name candidates.
+
+**Not the same person** hides only that exact suggestion. The decision is persistent, visible through **Show hidden**, and reversible through **Restore**. It never removes an account from manual selection or prevents a later manual link.
+
+Unlinking a server user removes its Person-specific observations and projections in the same transaction as the mapping. It retains server items and the last account snapshot so the account can be relinked without rebuilding media identity. It never changes the remote media server. If the account was the initial-sync baseline, reset that Person to the initial-sync-needed state.
+
+### Detail Dialogs
+
+Use a modal detail dialog when a dense record benefits from protected inspection or a cohesive management task must keep list context. Match titles open identity evidence, provider IDs, paths, playback state, and source metadata. Activity titles open the full event, timestamp, status, and diagnostic text. Sync item titles open the same media details. Server names and Edit actions open one management dialog for settings, library scope, Plex Home PINs, users, capabilities, and technical server metadata.
+
+Keep short decisions in context. Account linking, match approval, sync comparison, conflict resolution, settings forms, and destructive confirmation stay inline. People do not need a detail dialog because their useful details and actions already fit in the mapping record. Settings do not need dialogs because configuration values must remain visible while they are edited.
+
+Use a native modal dialog for focus containment, Escape handling, and an inert background. Lock document scrolling while it is open. Provide a written title and a visible close control. Keep diagnostics selectable and copyable. Close on the backdrop as a convenience. Honor reduced-motion preferences for dialog entry.
+
+**The Context Preservation Rule.** Use dialogs for dense inspection and cohesive record management. Keep frequent one-step actions in their row. Do not hide required workflow decisions in a dialog.
+
+Automatic checks default to 30 minutes and cannot run more often than every 30 minutes. Full reconciliation defaults to 24 hours. Provider webhooks remain the low-latency path.
+
+**The Durable Task State Rule.** Long-running work must restore its current state after reload. Do not make a persisted task look idle because the page was reopened.
+
+### Server Management
+
+Open one server management dialog from the server name or Edit action. Put Name, URL, optional Shared storage group, and the provider credential first. Servers use shared-storage path trust only when they have the same non-empty group name and expose the same full paths. Explain that incorrect grouping can create false matches. The credential is optional during edit; a blank value keeps the current credential. Use **Test and save** as the primary action. Show library inclusion next, then remote users and Plex Home PIN management, then technical details and capabilities. Excluding a library removes its media from matching and sync. Including it requires a new scan. Stack the settings fields to one column below 560px.
+
+**The Cohesive Management Rule.** Group settings that describe one server in one modal workspace. Keep common row actions, including refresh and remove, on the server card.
+
+### Initial Sync Prerequisite Notice
+
+When the selected Person has fewer than two linked server users, place a compact notice directly below the initial-sync controls. Align the Lucide `UsersRound` icon with the plain instruction **Link at least two server users first.** Add the **Open people** link in the same line. Separate the notice with the panel divider and standard 0.75rem by 0.9rem spacing. Do not use a large empty state or urgent error treatment for this prerequisite.
 
 ## Do's and Don'ts
 
 ### Do:
 
-- **Do** use mineral surfaces, fine grid lines, and clipped controls to preserve the continuity-board character.
-- **Do** pair operational color with a written state and a distinct mark.
-- **Do** keep page titles large and compressed while body copy stays calm and readable.
-- **Do** preserve provider and Person relationships when layouts adapt.
-- **Do** honor reduced-motion preferences for route pulses and loading sequences.
+- **Do** show current sync status before counts, setup details, or activity.
+- **Do** keep global status in the shared top bar and page-specific feedback in the page content.
+- **Do** keep routine healthy state quiet and reserve stronger attention for exceptions.
+- **Do** use plain labels such as Servers, People, Check now, Needs review, and Recent activity.
+- **Do** use Scan and match for the combined matching task and restore its running state after reload.
+- **Do** paginate scanned media in 50-row pages with a visible item range, direct page entry, and stable scroll position.
+- **Do** open details from clear record-name buttons when the list omits useful metadata.
+- **Do** keep server settings, library scope, and Plex Home PIN management together.
+- **Do** use Lucide icons, including ScanSearch for Matches and UsersRound for the initial-sync prerequisite.
+- **Do** keep type and controls compact enough for administration work.
+- **Do** preserve full navigation labels in the mobile horizontal scroll row.
+- **Do** pair every status color with text and another visible cue.
+- **Do** honor reduced-motion preferences for route, navigation, form, and loading animation.
+- **Do** keep light, dark, and system theme choices available from the shared top bar.
 
 ### Don't:
 
-- **Don't** use signal cyan as a general accent or primary action color.
-- **Don't** round panels, ledgers, chips, or navigation into soft product-card shapes.
-- **Don't** lift ordinary surfaces with shadows when a border or tonal layer is sufficient.
-- **Don't** replace operational labels with unexplained color or icon-only state.
-- **Don't** use uppercase for paragraphs, primary actions, or descriptive headings.
+- **Don't** reintroduce broadcast-console metaphors, continuity-board imagery, signal-route decoration, or fancy operational wording.
+- **Don't** use oversized page titles, compressed display type, or landing-page typography in the admin interface.
+- **Don't** make healthy state look urgent or fill routine screens with semantic color.
+- **Don't** replace global status in the top bar with a repeated page title or page-local status.
+- **Don't** show a long-running scan as idle after reload.
+- **Don't** split server management across unrelated inline forms.
+- **Don't** use a dialog for settings, linking, approval, conflict resolution, or destructive confirmation.
+- **Don't** turn the mobile navigation into a bottom bar, hidden menu, wrapped grid, or icon-only control.
+- **Don't** add large radii, strong shadows, hover lift, gradients, or decorative texture.
+- **Don't** hide diagnostic details that help an administrator understand a failed check.

@@ -43,7 +43,7 @@ func (store *Store) SaveSyncPreview(ctx context.Context, personID, baselineAccou
 	}
 	for _, mutation := range plan.Mutations {
 		query, args, err := store.builder.Insert("sync_mutations").Columns(
-			"id", "plan_id", "idempotency_key", "canonical_id", "destination_source_item_id",
+			"id", "plan_id", "idempotency_key", "canonical_id", "destination_account_item_id",
 			"from_status", "from_position_ms", "to_status", "to_position_ms", "to_duration_ms",
 			"to_last_played_at_unix", "state", "error_message",
 		).Values(
@@ -187,6 +187,21 @@ func (store *Store) SyncView(ctx context.Context) (syncdomain.View, error) {
 	return syncdomain.View{Plans: plans, Observations: observations, Conflicts: conflicts}, nil
 }
 
+func (store *Store) SyncActivity(ctx context.Context, limit int) (syncdomain.View, error) {
+	if limit <= 0 {
+		return syncdomain.View{Observations: []syncdomain.Observation{}, Conflicts: []syncdomain.Conflict{}}, nil
+	}
+	observations, err := store.listObservations(ctx, uint64(limit))
+	if err != nil {
+		return syncdomain.View{}, err
+	}
+	conflicts, err := store.listPlaybackConflicts(ctx, sq.Eq{"playback_conflicts.status": "open"}, uint64(limit))
+	if err != nil {
+		return syncdomain.View{}, err
+	}
+	return syncdomain.View{Observations: observations, Conflicts: conflicts}, nil
+}
+
 func (store *Store) attachMutations(ctx context.Context, plans []*syncdomain.Plan) error {
 	if len(plans) == 0 {
 		return nil
@@ -199,7 +214,7 @@ func (store *Store) attachMutations(ctx context.Context, plans []*syncdomain.Pla
 		plan.Mutations = []syncdomain.Mutation{}
 	}
 	query, args, err := store.builder.Select(
-		"id", "plan_id", "idempotency_key", "canonical_id", "destination_source_item_id",
+		"id", "plan_id", "idempotency_key", "canonical_id", "destination_account_item_id",
 		"from_status", "from_position_ms", "to_status", "to_position_ms", "to_duration_ms",
 		"to_last_played_at_unix", "state", "error_message", "applied_at_unix",
 	).From("sync_mutations").Where(sq.Eq{"plan_id": planIDs}).OrderBy("plan_id", "id").ToSql()
@@ -247,11 +262,11 @@ func (store *Store) attachMutations(ctx context.Context, plans []*syncdomain.Pla
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("close sync mutations: %w", err)
 	}
-	items, err := store.ListSourceItems(ctx)
+	items, err := store.ListAccountItems(ctx)
 	if err != nil {
 		return err
 	}
-	itemByID := make(map[string]inventory.SourceItem, len(items))
+	itemByID := make(map[string]inventory.AccountItem, len(items))
 	for _, item := range items {
 		itemByID[item.ID] = item
 	}
@@ -298,7 +313,7 @@ func (store *Store) insertObservation(ctx context.Context, tx *sql.Tx, observati
 
 func (store *Store) listObservations(ctx context.Context, limit uint64) ([]syncdomain.Observation, error) {
 	query, args, err := store.builder.Select(
-		"id", "person_id", "canonical_id", "source_item_id", "remote_account_id", "provider_kind",
+		"id", "person_id", "canonical_id", "account_item_id", "remote_account_id", "provider_kind",
 		"event_kind", "playback_status", "position_ms", "duration_ms", "last_played_at_unix",
 		"observed_at_unix", "action_at_unix", "time_quality", "explicit_action", "provenance", "fingerprint",
 	).From("playback_observations").OrderBy("recorded_at_unix_nano DESC").Limit(limit).ToSql()
@@ -313,12 +328,12 @@ func (store *Store) listObservations(ctx context.Context, limit uint64) ([]syncd
 	result := make([]syncdomain.Observation, 0)
 	for rows.Next() {
 		var observation syncdomain.Observation
-		var sourceItemID sql.NullString
+		var accountItemID sql.NullString
 		var providerKind, playbackStatus string
 		var lastPlayedAt sql.NullInt64
 		var observedAt, actionAt int64
 		if err := rows.Scan(
-			&observation.ID, &observation.PersonID, &observation.CanonicalID, &sourceItemID,
+			&observation.ID, &observation.PersonID, &observation.CanonicalID, &accountItemID,
 			&observation.RemoteAccountID, &providerKind, &observation.EventKind, &playbackStatus,
 			&observation.Playback.PositionMS, &observation.Playback.DurationMS, &lastPlayedAt,
 			&observedAt, &actionAt, &observation.TimeQuality, &observation.ExplicitAction,
@@ -326,8 +341,8 @@ func (store *Store) listObservations(ctx context.Context, limit uint64) ([]syncd
 		); err != nil {
 			return nil, fmt.Errorf("scan observation: %w", err)
 		}
-		if sourceItemID.Valid {
-			observation.SourceItemID = sourceItemID.String
+		if accountItemID.Valid {
+			observation.AccountItemID = accountItemID.String
 		}
 		observation.ProviderKind = providers.Kind(providerKind)
 		observation.Playback.Status = providers.PlaybackStatus(playbackStatus)

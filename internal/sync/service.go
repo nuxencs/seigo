@@ -27,6 +27,7 @@ type Repository interface {
 	SetMutationResult(context.Context, string, MutationState, string, time.Time, *Observation) error
 	MarkPersonInitialized(context.Context, string, time.Time) error
 	SyncView(context.Context) (View, error)
+	SyncActivity(context.Context, int) (View, error)
 	LatestObservedBySource(context.Context) (map[string]Observation, error)
 	RecordObservation(context.Context, Observation) (bool, error)
 	RecentOutboundMatch(context.Context, string, providers.Playback, time.Time) (bool, error)
@@ -37,7 +38,7 @@ type Repository interface {
 	OpenConflictForCanonical(context.Context, string, string) (bool, error)
 	ResolvePlaybackConflict(context.Context, string, string, time.Time) error
 	PropagationState(context.Context, string) (string, error)
-	SavePropagation(context.Context, string, Observation, inventory.SourceItem, string, string, time.Time, *Observation) error
+	SavePropagation(context.Context, string, Observation, inventory.AccountItem, string, string, time.Time, *Observation) error
 }
 
 type Service struct {
@@ -92,7 +93,7 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 		ID: planID, PersonID: personID, PersonName: selected.Name, BaselineAccountID: baselineAccountID,
 		BaselineName: baselineName, Status: PlanPreview, CreatedAt: now, Mutations: []Mutation{},
 	}
-	byCanonical := make(map[string][]inventory.SourceItem)
+	byCanonical := make(map[string][]inventory.AccountItem)
 	observations := make([]Observation, 0)
 	for _, item := range view.Items {
 		if item.PersonID != personID || item.CanonicalID == "" {
@@ -102,7 +103,7 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 		observations = append(observations, observedItem(item, now))
 	}
 	for canonicalID, items := range byCanonical {
-		var baseline *inventory.SourceItem
+		var baseline *inventory.AccountItem
 		for index := range items {
 			if items[index].RemoteAccountID == baselineAccountID &&
 				(items[index].MatchStatus == inventory.MatchAutomatic || items[index].MatchStatus == inventory.MatchManual) {
@@ -198,6 +199,13 @@ func (service *Service) View(ctx context.Context) (View, error) {
 	return service.repository.SyncView(ctx)
 }
 
+func (service *Service) RecentActivity(ctx context.Context, limit int) (View, error) {
+	if limit <= 0 {
+		return View{Observations: []Observation{}, Conflicts: []Conflict{}}, nil
+	}
+	return service.repository.SyncActivity(ctx, limit)
+}
+
 func playbackEqual(left, right providers.Playback) bool {
 	if left.Status != right.Status {
 		return false
@@ -212,13 +220,13 @@ func playbackEqual(left, right providers.Playback) bool {
 	return true
 }
 
-func observedItem(item inventory.SourceItem, observedAt time.Time) Observation {
+func observedItem(item inventory.AccountItem, observedAt time.Time) Observation {
 	fingerprint := id.Derive("playback-observation", item.ID, string(item.Playback.Status),
 		strconv.FormatInt(item.Playback.PositionMS, 10), strconv.FormatInt(item.Playback.DurationMS, 10),
 		strconv.FormatInt(item.Playback.LastPlayedAt.Unix(), 10))
 	return Observation{
 		ID: id.Derive("observation", fingerprint), PersonID: item.PersonID, CanonicalID: item.CanonicalID,
-		SourceItemID: item.ID, RemoteAccountID: item.RemoteAccountID, ProviderKind: item.ProviderKind,
+		AccountItemID: item.ID, RemoteAccountID: item.RemoteAccountID, ProviderKind: item.ProviderKind,
 		EventKind: "observed", Playback: item.Playback, ObservedAt: observedAt, ActionAt: observedAt,
 		TimeQuality: "observed", ExplicitAction: false,
 		Provenance: "inventory preview", Fingerprint: fingerprint,
@@ -229,7 +237,7 @@ func outboundMutation(plan Plan, mutation Mutation, observedAt time.Time) Observ
 	fingerprint := id.Derive("outbound-observation", mutation.IdempotencyKey)
 	return Observation{
 		ID: id.Derive("observation", fingerprint), PersonID: plan.PersonID, CanonicalID: mutation.CanonicalID,
-		SourceItemID: mutation.Destination.ID, RemoteAccountID: mutation.Destination.RemoteAccountID,
+		AccountItemID: mutation.Destination.ID, RemoteAccountID: mutation.Destination.RemoteAccountID,
 		ProviderKind: mutation.Destination.ProviderKind, EventKind: "outbound", Playback: mutation.To,
 		ObservedAt: observedAt, ActionAt: observedAt, TimeQuality: "outbound", ExplicitAction: false,
 		Provenance: "initial sync plan " + plan.ID, Fingerprint: fingerprint,

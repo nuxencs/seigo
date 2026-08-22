@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	defaultAddress     = "127.0.0.1:8787"
+	defaultAddress     = "127.0.0.1:7346"
 	defaultDatabaseURL = "sqlite://./seigo.db"
 	defaultKeyFile     = "./seigo.key"
 	defaultSessionTTL  = 7 * 24 * time.Hour

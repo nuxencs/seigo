@@ -1,5 +1,5 @@
+import { CheckCircle2 } from "lucide-react";
 import type { ReactNode } from "react";
-import { Check, RadioTower, ShieldCheck } from "lucide-react";
 
 type AuthLayoutProps = {
   title: string;
@@ -10,31 +10,17 @@ type AuthLayoutProps = {
 export function AuthLayout({ title, description, children }: AuthLayoutProps) {
   return (
     <main className="auth-layout">
-      <section className="auth-context" aria-labelledby="product-name">
-        <div className="auth-wordmark" id="product-name">
-          seigo
+      <section className="auth-summary" aria-labelledby="product-name">
+        <div className="auth-wordmark" id="product-name">seigo</div>
+        <div>
+          <h1>Keep watch state in sync.</h1>
+          <p>One small service for Plex, Jellyfin, and Emby.</p>
+          <ul>
+            <li><CheckCircle2 aria-hidden="true" /> One administrator</li>
+            <li><CheckCircle2 aria-hidden="true" /> Safe first-sync preview</li>
+            <li><CheckCircle2 aria-hidden="true" /> Automatic checks and retries</li>
+          </ul>
         </div>
-        <div className="auth-thesis">
-          <h1>One clear state across every media server.</h1>
-          <p>
-            Connect Plex, Jellyfin, and Emby. Preview each first sync. Review uncertain evidence before
-            anything changes.
-          </p>
-        </div>
-        <ol className="signal-sequence" aria-label="Synchronization safeguards">
-          <li>
-            <span className="sequence-icon"><RadioTower aria-hidden="true" /></span>
-            <div><strong>Observe</strong><span>Read each mapped account</span></div>
-          </li>
-          <li>
-            <span className="sequence-icon"><ShieldCheck aria-hidden="true" /></span>
-            <div><strong>Verify</strong><span>Block weak or conflicting identity</span></div>
-          </li>
-          <li>
-            <span className="sequence-icon"><Check aria-hidden="true" /></span>
-            <div><strong>Align</strong><span>Apply only an approved plan</span></div>
-          </li>
-        </ol>
       </section>
       <section className="auth-panel">
         <div className="auth-panel__inner">
@@ -42,7 +28,7 @@ export function AuthLayout({ title, description, children }: AuthLayoutProps) {
           <p className="auth-description">{description}</p>
           {children}
         </div>
-        <p className="auth-footnote">Local authentication. Your password never leaves this server.</p>
+        <p className="auth-footnote">Local authentication. Your password stays on this server.</p>
       </section>
     </main>
   );

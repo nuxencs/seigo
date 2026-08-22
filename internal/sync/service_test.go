@@ -73,7 +73,6 @@ func (adapter *syncFixtureAdapter) setState(endpoint string, playback providers.
 
 func TestProviderKindsShareSyncScenario(t *testing.T) {
 	for _, kind := range []providers.Kind{providers.Plex, providers.Jellyfin, providers.Emby} {
-		kind := kind
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			testProviderSyncScenario(t, kind)

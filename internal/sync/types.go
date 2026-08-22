@@ -37,23 +37,23 @@ type Plan struct {
 }
 
 type Mutation struct {
-	ID             string               `json:"id"`
-	PlanID         string               `json:"plan_id"`
-	IdempotencyKey string               `json:"idempotency_key"`
-	CanonicalID    string               `json:"canonical_id"`
-	Destination    inventory.SourceItem `json:"destination"`
-	From           providers.Playback   `json:"from"`
-	To             providers.Playback   `json:"to"`
-	State          MutationState        `json:"state"`
-	ErrorMessage   string               `json:"error_message,omitempty"`
-	AppliedAt      *time.Time           `json:"applied_at,omitempty"`
+	ID             string                `json:"id"`
+	PlanID         string                `json:"plan_id"`
+	IdempotencyKey string                `json:"idempotency_key"`
+	CanonicalID    string                `json:"canonical_id"`
+	Destination    inventory.AccountItem `json:"destination"`
+	From           providers.Playback    `json:"from"`
+	To             providers.Playback    `json:"to"`
+	State          MutationState         `json:"state"`
+	ErrorMessage   string                `json:"error_message,omitempty"`
+	AppliedAt      *time.Time            `json:"applied_at,omitempty"`
 }
 
 type Observation struct {
 	ID              string             `json:"id"`
 	PersonID        string             `json:"person_id"`
 	CanonicalID     string             `json:"canonical_id"`
-	SourceItemID    string             `json:"source_item_id,omitempty"`
+	AccountItemID   string             `json:"account_item_id,omitempty"`
 	RemoteAccountID string             `json:"remote_account_id"`
 	ProviderKind    providers.Kind     `json:"provider_kind"`
 	EventKind       string             `json:"event_kind"`
@@ -80,11 +80,12 @@ type Conflict struct {
 }
 
 type ReconcileReport struct {
-	Observed  int `json:"observed"`
-	Writes    int `json:"writes"`
-	Active    int `json:"active"`
-	Failed    int `json:"failed"`
-	Conflicts int `json:"conflicts"`
+	Observed  int                   `json:"observed"`
+	Writes    int                   `json:"writes"`
+	Active    int                   `json:"active"`
+	Failed    int                   `json:"failed"`
+	Conflicts int                   `json:"conflicts"`
+	Issues    []inventory.ScanIssue `json:"issues,omitempty"`
 }
 
 type View struct {

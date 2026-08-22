@@ -8,7 +8,7 @@ RUN bun install --frozen-lockfile
 COPY web ./web
 RUN bun run build
 
-FROM golang:1.25-alpine AS backend
+FROM golang:1.27-alpine AS backend
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -20,10 +20,10 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --chown=nonroot:nonroot --from=backend /out/data /data
 WORKDIR /data
 COPY --from=backend /out/seigo /usr/local/bin/seigo
-ENV SEIGO_ADDR=0.0.0.0:8787 \
+ENV SEIGO_ADDR=0.0.0.0:7346 \
     SEIGO_DATABASE_URL=sqlite:///data/seigo.db \
     SEIGO_SECRET_KEY_FILE=/data/seigo.key \
     SEIGO_COOKIE_SECURE=false
-EXPOSE 8787
+EXPOSE 7346
 VOLUME ["/data"]
 ENTRYPOINT ["/usr/local/bin/seigo"]

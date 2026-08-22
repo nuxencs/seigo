@@ -1,9 +1,15 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/nuxencs/seigo/internal/automation"
 	"github.com/nuxencs/seigo/internal/connections"
 	"github.com/nuxencs/seigo/internal/inventory"
@@ -23,7 +29,34 @@ func (server *Server) listConnections(writer http.ResponseWriter, request *http.
 }
 
 func (server *Server) inventoryView(writer http.ResponseWriter, request *http.Request) {
-	view, err := server.inventory.View(request.Context())
+	offset, err := nonNegativeQueryInt(request, "offset", 0)
+	if err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_pagination", err.Error())
+		return
+	}
+	limit, err := nonNegativeQueryInt(request, "limit", inventory.DefaultPageSize)
+	if err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_pagination", err.Error())
+		return
+	}
+	pageView := inventory.PageView(request.URL.Query().Get("view"))
+	if !pageView.Valid() {
+		writeProblem(writer, http.StatusBadRequest, "invalid_inventory_filter", "view must be all, review, conflict, suggested, unmatched, or matched")
+		return
+	}
+	mediaType := providers.MediaType(request.URL.Query().Get("media_type"))
+	if !inventory.ValidMediaType(mediaType) {
+		writeProblem(writer, http.StatusBadRequest, "invalid_inventory_filter", "media_type must be movie or episode")
+		return
+	}
+	query := strings.TrimSpace(request.URL.Query().Get("q"))
+	if utf8.RuneCountInString(query) > 100 {
+		writeProblem(writer, http.StatusBadRequest, "invalid_inventory_filter", "q must be 100 characters or fewer")
+		return
+	}
+	view, err := server.inventory.Page(request.Context(), inventory.PageRequest{
+		Offset: offset, Limit: limit, View: pageView, MediaType: mediaType, Query: query,
+	})
 	if err != nil {
 		server.internalError(writer, request, err)
 		return
@@ -32,16 +65,16 @@ func (server *Server) inventoryView(writer http.ResponseWriter, request *http.Re
 }
 
 func (server *Server) scanInventory(writer http.ResponseWriter, request *http.Request) {
-	view, err := server.inventory.Scan(request.Context())
+	status, err := server.inventory.StartScan(context.WithoutCancel(request.Context()))
 	if err != nil {
 		writeProblem(writer, http.StatusUnprocessableEntity, "inventory_scan_failed", err.Error())
 		return
 	}
-	writeJSON(writer, http.StatusOK, view)
+	writeJSON(writer, http.StatusAccepted, status)
 }
 
 func (server *Server) approveMatchCandidate(writer http.ResponseWriter, request *http.Request) {
-	view, err := server.inventory.Approve(request.Context(), request.PathValue("id"))
+	_, err := server.inventory.Approve(request.Context(), chi.URLParam(request, "id"))
 	if err != nil {
 		if errors.Is(err, inventory.ErrCandidateNotFound) {
 			writeProblem(writer, http.StatusNotFound, "candidate_not_found", "The match candidate does not exist.")
@@ -50,7 +83,19 @@ func (server *Server) approveMatchCandidate(writer http.ResponseWriter, request 
 		server.internalError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, view)
+	writer.WriteHeader(http.StatusNoContent)
+}
+
+func nonNegativeQueryInt(request *http.Request, name string, fallback int) (int, error) {
+	value := request.URL.Query().Get(name)
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 0 {
+		return 0, errors.New(name + " must be a non-negative integer")
+	}
+	return parsed, nil
 }
 
 func (server *Server) syncView(writer http.ResponseWriter, request *http.Request) {
@@ -70,7 +115,7 @@ func (server *Server) previewInitialSync(writer http.ResponseWriter, request *ht
 		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	plan, err := server.sync.Preview(request.Context(), request.PathValue("id"), input.BaselineAccountID)
+	plan, err := server.sync.Preview(request.Context(), chi.URLParam(request, "id"), input.BaselineAccountID)
 	if err != nil {
 		switch {
 		case errors.Is(err, syncdomain.ErrPersonNotFound):
@@ -86,7 +131,7 @@ func (server *Server) previewInitialSync(writer http.ResponseWriter, request *ht
 }
 
 func (server *Server) applySyncPlan(writer http.ResponseWriter, request *http.Request) {
-	plan, err := server.sync.Apply(request.Context(), request.PathValue("id"))
+	plan, err := server.sync.Apply(request.Context(), chi.URLParam(request, "id"))
 	if err != nil {
 		if errors.Is(err, syncdomain.ErrPlanNotFound) {
 			writeProblem(writer, http.StatusNotFound, "plan_not_found", "The synchronization plan does not exist.")
@@ -128,7 +173,7 @@ func (server *Server) resolvePlaybackConflict(writer http.ResponseWriter, reques
 		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	report, err := server.sync.ResolveConflict(request.Context(), request.PathValue("id"), input.ObservationID)
+	report, err := server.sync.ResolveConflict(request.Context(), chi.URLParam(request, "id"), input.ObservationID)
 	if err != nil {
 		if errors.Is(err, syncdomain.ErrConflictNotFound) {
 			writeProblem(writer, http.StatusNotFound, "conflict_not_found", "The playback conflict does not exist.")
@@ -142,17 +187,18 @@ func (server *Server) resolvePlaybackConflict(writer http.ResponseWriter, reques
 
 func (server *Server) createConnection(writer http.ResponseWriter, request *http.Request) {
 	var input struct {
-		Kind    providers.Kind `json:"kind"`
-		Name    string         `json:"name"`
-		BaseURL string         `json:"base_url"`
-		Token   string         `json:"token"`
+		Kind         providers.Kind `json:"kind"`
+		Name         string         `json:"name"`
+		BaseURL      string         `json:"base_url"`
+		Token        string         `json:"token"`
+		StorageGroup string         `json:"storage_group"`
 	}
 	if err := readJSON(request, &input); err != nil {
 		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 	connection, err := server.connections.Create(request.Context(), connections.CreateInput{
-		Kind: input.Kind, Name: input.Name, BaseURL: input.BaseURL, Token: input.Token,
+		Kind: input.Kind, Name: input.Name, BaseURL: input.BaseURL, Token: input.Token, StorageGroup: input.StorageGroup,
 	})
 	if err != nil {
 		server.writeConnectionError(writer, request, err)
@@ -162,7 +208,7 @@ func (server *Server) createConnection(writer http.ResponseWriter, request *http
 }
 
 func (server *Server) refreshConnection(writer http.ResponseWriter, request *http.Request) {
-	connection, err := server.connections.Refresh(request.Context(), request.PathValue("id"))
+	connection, err := server.connections.Refresh(request.Context(), chi.URLParam(request, "id"))
 	if err != nil {
 		server.writeConnectionError(writer, request, err)
 		return
@@ -170,8 +216,62 @@ func (server *Server) refreshConnection(writer http.ResponseWriter, request *htt
 	writeJSON(writer, http.StatusOK, connection)
 }
 
+func (server *Server) updateConnection(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		Name         string `json:"name"`
+		BaseURL      string `json:"base_url"`
+		Token        string `json:"token"`
+		StorageGroup string `json:"storage_group"`
+	}
+	if err := readJSON(request, &input); err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	connection, err := server.connections.Update(request.Context(), chi.URLParam(request, "id"), connections.UpdateInput{
+		Name: input.Name, BaseURL: input.BaseURL, Token: input.Token, StorageGroup: input.StorageGroup,
+	})
+	if err != nil {
+		server.writeConnectionError(writer, request, err)
+		return
+	}
+	if server.inventory != nil {
+		if err := server.inventory.RebuildMatches(request.Context()); err != nil {
+			server.internalError(writer, request, err)
+			return
+		}
+	}
+	writeJSON(writer, http.StatusOK, connection)
+}
+
+func (server *Server) updateLibrary(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := readJSON(request, &input); err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	connection, err := server.connections.SetLibraryEnabled(
+		request.Context(), chi.URLParam(request, "id"), chi.URLParam(request, "libraryID"), input.Enabled,
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, connections.ErrNotFound):
+			writeProblem(writer, http.StatusNotFound, "connection_not_found", "The connection does not exist.")
+		case errors.Is(err, connections.ErrLibraryNotFound), errors.Is(err, storage.ErrNotFound):
+			writeProblem(writer, http.StatusNotFound, "library_not_found", "The library does not exist on this connection.")
+		case errors.Is(err, connections.ErrLibraryUnsupported):
+			writeProblem(writer, http.StatusUnprocessableEntity, "library_not_supported", "This library type is not supported.")
+		default:
+			server.internalError(writer, request, err)
+		}
+		return
+	}
+	writeJSON(writer, http.StatusOK, connection)
+}
+
 func (server *Server) deleteConnection(writer http.ResponseWriter, request *http.Request) {
-	if err := server.connections.Delete(request.Context(), request.PathValue("id")); err != nil {
+	if err := server.connections.Delete(request.Context(), chi.URLParam(request, "id")); err != nil {
 		if errors.Is(err, connections.ErrNotFound) {
 			writeProblem(writer, http.StatusNotFound, "connection_not_found", "The connection does not exist.")
 			return
@@ -190,7 +290,7 @@ func (server *Server) provisionRemoteAccountCredential(writer http.ResponseWrite
 		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	account, err := server.connections.ProvisionAccountCredential(request.Context(), request.PathValue("id"), input.PIN)
+	account, err := server.connections.ProvisionAccountCredential(request.Context(), chi.URLParam(request, "id"), input.PIN)
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
@@ -238,6 +338,51 @@ func (server *Server) listPeople(writer http.ResponseWriter, request *http.Reque
 	writeJSON(writer, http.StatusOK, map[string]any{"people": items})
 }
 
+func (server *Server) listAccountLinkSuggestions(writer http.ResponseWriter, request *http.Request) {
+	includeDismissed := request.URL.Query().Get("include_dismissed") == "true"
+	suggestions, err := server.people.AccountLinkSuggestions(request.Context(), includeDismissed)
+	if err != nil {
+		server.internalError(writer, request, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"suggestions": suggestions})
+}
+
+func (server *Server) approveAccountLinkSuggestion(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		Name string `json:"name"`
+	}
+	if err := readJSON(request, &input); err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	person, err := server.people.ApproveAccountLinkSuggestion(request.Context(), chi.URLParam(request, "fingerprint"), input.Name)
+	if err != nil {
+		if errors.Is(err, people.ErrSuggestionNotFound) {
+			writeProblem(writer, http.StatusNotFound, "suggestion_not_found", "The account link suggestion is no longer available.")
+			return
+		}
+		writeProblem(writer, http.StatusUnprocessableEntity, "suggestion_approval_failed", err.Error())
+		return
+	}
+	writeJSON(writer, http.StatusCreated, person)
+}
+
+func (server *Server) setAccountLinkSuggestionDismissal(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		Dismissed bool `json:"dismissed"`
+	}
+	if err := readJSON(request, &input); err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if err := server.people.DismissAccountLinkSuggestion(request.Context(), chi.URLParam(request, "fingerprint"), input.Dismissed); err != nil {
+		server.internalError(writer, request, err)
+		return
+	}
+	writer.WriteHeader(http.StatusNoContent)
+}
+
 func (server *Server) createPerson(writer http.ResponseWriter, request *http.Request) {
 	var input struct {
 		Name string `json:"name"`
@@ -255,7 +400,22 @@ func (server *Server) createPerson(writer http.ResponseWriter, request *http.Req
 }
 
 func (server *Server) deletePerson(writer http.ResponseWriter, request *http.Request) {
-	if err := server.people.Delete(request.Context(), request.PathValue("id")); err != nil {
+	personID := chi.URLParam(request, "id")
+	startedAt := time.Now()
+	server.logger.Info("Person removal started", "person_id", personID)
+	remove := func() error { return server.people.Delete(request.Context(), personID) }
+	var err error
+	if server.inventory != nil {
+		err = server.inventory.RunIfIdle(remove)
+	} else {
+		err = remove()
+	}
+	if err != nil {
+		if errors.Is(err, inventory.ErrScanInProgress) {
+			server.logger.Info("Person removal blocked by inventory scan", "person_id", personID)
+			writeProblem(writer, http.StatusConflict, "inventory_scan_in_progress", "Wait for the inventory scan to finish, then remove this Person.")
+			return
+		}
 		if errors.Is(err, people.ErrNotFound) {
 			writeProblem(writer, http.StatusNotFound, "person_not_found", "The Person does not exist.")
 			return
@@ -263,6 +423,7 @@ func (server *Server) deletePerson(writer http.ResponseWriter, request *http.Req
 		server.internalError(writer, request, err)
 		return
 	}
+	server.logger.Info("Person removed", "person_id", personID, "duration", time.Since(startedAt))
 	writer.WriteHeader(http.StatusNoContent)
 }
 
@@ -274,7 +435,7 @@ func (server *Server) createMapping(writer http.ResponseWriter, request *http.Re
 		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	mapping, err := server.people.MapAccount(request.Context(), request.PathValue("id"), input.RemoteAccountID)
+	mapping, err := server.people.MapAccount(request.Context(), chi.URLParam(request, "id"), input.RemoteAccountID)
 	if err != nil {
 		switch {
 		case errors.Is(err, people.ErrAccountMapped):
@@ -290,7 +451,7 @@ func (server *Server) createMapping(writer http.ResponseWriter, request *http.Re
 }
 
 func (server *Server) deleteMapping(writer http.ResponseWriter, request *http.Request) {
-	if err := server.people.UnmapAccount(request.Context(), request.PathValue("id"), request.PathValue("mappingID")); err != nil {
+	if err := server.people.UnmapAccount(request.Context(), chi.URLParam(request, "id"), chi.URLParam(request, "mappingID")); err != nil {
 		if errors.Is(err, people.ErrNotFound) {
 			writeProblem(writer, http.StatusNotFound, "mapping_not_found", "The account mapping does not exist.")
 			return

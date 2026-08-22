@@ -1,115 +1,89 @@
-import { useEffect, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Outlet } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
 import { api, type Bootstrap } from "./lib/api";
-import { LoginPage } from "./pages/LoginPage";
-import { ConnectionsPage } from "./pages/ConnectionsPage";
-import { OverviewPage } from "./pages/OverviewPage";
-import { PeoplePage } from "./pages/PeoplePage";
-import { MatchesPage } from "./pages/MatchesPage";
-import { SyncPage } from "./pages/SyncPage";
-import { SetupPage } from "./pages/SetupPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { ActivityPage } from "./pages/ActivityPage";
+import { AuthContext } from "./lib/auth";
 
-type AppState =
-  | { kind: "loading" }
-  | { kind: "error"; message: string }
-  | { kind: "ready"; bootstrap: Bootstrap };
+const LoginPage = lazy(() => import("./pages/LoginPage").then((module) => ({ default: module.LoginPage })));
+const SetupPage = lazy(() => import("./pages/SetupPage").then((module) => ({ default: module.SetupPage })));
 
 export function App() {
-  const [state, setState] = useState<AppState>({ kind: "loading" });
+  return <AuthenticatedApp />;
+}
 
-  const loadBootstrap = () => {
-    const controller = new AbortController();
-    setState({ kind: "loading" });
-    api
-      .bootstrap(controller.signal)
-      .then((bootstrap) => setState({ kind: "ready", bootstrap }))
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        setState({
-          kind: "error",
-          message: error instanceof Error ? error.message : "seigo could not reach its backend.",
-        });
+function AuthenticatedApp() {
+  const queryClient = useQueryClient();
+  const bootstrap = useQuery({
+    queryKey: ["bootstrap"],
+    queryFn: ({ signal }) => api.bootstrap(signal),
+    staleTime: 30_000,
+    retry: 1,
+  });
+
+  function setAuthenticated(username: string) {
+    queryClient.setQueryData<Bootstrap>(["bootstrap"], {
+      setup_required: false,
+      authenticated: true,
+      username,
+    });
+  }
+
+  async function logout() {
+    try {
+      await api.logout();
+    } finally {
+      queryClient.clear();
+      queryClient.setQueryData<Bootstrap>(["bootstrap"], {
+        setup_required: false,
+        authenticated: false,
+        username: "",
       });
-    return controller;
-  };
+    }
+  }
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api
-      .bootstrap(controller.signal)
-      .then((bootstrap) => setState({ kind: "ready", bootstrap }))
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        setState({
-          kind: "error",
-          message: error instanceof Error ? error.message : "seigo could not reach its backend.",
-        });
-      });
-    return () => controller.abort();
-  }, []);
-
-  if (state.kind === "loading") {
+  if (bootstrap.isPending) {
     return (
       <main className="boot-state" aria-live="polite">
         <div className="brand-mark">s</div>
-        <p>Checking continuity</p>
+        <p>Starting seigo...</p>
         <span className="loading-line" />
       </main>
     );
   }
 
-  if (state.kind === "error") {
+  if (bootstrap.isError) {
     return (
       <main className="boot-state boot-state--error">
-        <h1>seigo is not ready</h1>
-        <p>{state.message}</p>
-        <button className="button button--primary" onClick={loadBootstrap} type="button">
+        <h1>Cannot reach seigo</h1>
+        <p>{bootstrap.error.message}</p>
+        <button className="button button--primary" onClick={() => void bootstrap.refetch()} type="button">
           Try again
         </button>
       </main>
     );
   }
 
-  const { bootstrap } = state;
-  const onAuthenticated = (username: string) =>
-    setState({
-      kind: "ready",
-      bootstrap: { setup_required: false, authenticated: true, username },
-    });
-  const onLogout = () =>
-    setState({
-      kind: "ready",
-      bootstrap: { setup_required: false, authenticated: false, username: "" },
-    });
-
-  if (bootstrap.setup_required) {
-    return (
-      <Routes>
-        <Route path="*" element={<SetupPage onComplete={onAuthenticated} />} />
-      </Routes>
-    );
+  if (bootstrap.data.setup_required) {
+    return <Suspense fallback={<BootState />}><SetupPage onComplete={setAuthenticated} /></Suspense>;
   }
 
-  if (!bootstrap.authenticated) {
-    return (
-      <Routes>
-        <Route path="*" element={<LoginPage onComplete={onAuthenticated} />} />
-      </Routes>
-    );
+  if (!bootstrap.data.authenticated) {
+    return <Suspense fallback={<BootState />}><LoginPage onComplete={setAuthenticated} /></Suspense>;
   }
 
   return (
-    <Routes>
-      <Route path="/" element={<OverviewPage username={bootstrap.username} onLogout={onLogout} />} />
-      <Route path="/connections" element={<ConnectionsPage username={bootstrap.username} onLogout={onLogout} />} />
-      <Route path="/people" element={<PeoplePage username={bootstrap.username} onLogout={onLogout} />} />
-      <Route path="/matches" element={<MatchesPage username={bootstrap.username} onLogout={onLogout} />} />
-      <Route path="/sync" element={<SyncPage username={bootstrap.username} onLogout={onLogout} />} />
-      <Route path="/settings" element={<SettingsPage username={bootstrap.username} onLogout={onLogout} />} />
-      <Route path="/activity" element={<ActivityPage username={bootstrap.username} onLogout={onLogout} />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <AuthContext.Provider value={{ username: bootstrap.data.username, logout }}>
+      <Outlet />
+    </AuthContext.Provider>
+  );
+}
+
+function BootState() {
+  return (
+    <main className="boot-state" aria-live="polite">
+      <div className="brand-mark">s</div>
+      <p>Starting seigo...</p>
+      <span className="loading-line" />
+    </main>
   );
 }

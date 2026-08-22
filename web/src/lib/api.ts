@@ -11,11 +11,12 @@ export type Session = {
 
 export type Overview = {
   status: {
-    state: "ready" | "aligned" | "attention";
+    state: "setup" | "starting" | "checking" | "healthy" | "attention" | "degraded";
     label: string;
     detail: string;
     database: "sqlite" | "postgres";
     started_at: string;
+    sync: AutomationStatus;
   };
   counts: {
     connections: number;
@@ -30,11 +31,24 @@ export type Overview = {
 export type ActivityItem = {
   id: string;
   kind: "playback" | "conflict" | "run";
-  state: "observation" | "write" | "blocked" | "running" | "completed" | "failed";
+  state: "observation" | "write" | "blocked" | "running" | "completed" | "degraded" | "failed";
   title: string;
   detail: string;
+  diagnostic?: string;
   at: string;
   person_id?: string;
+};
+
+export type ActivityKind = "all" | "playback" | "conflict" | "run";
+
+export type ActivityPage = {
+  activity: ActivityItem[];
+  pagination: {
+    offset: number;
+    limit: number;
+    total: number;
+    has_more: boolean;
+  };
 };
 
 export type ProviderKind = "plex" | "jellyfin" | "emby";
@@ -71,6 +85,7 @@ export type Connection = {
   server_name: string;
   server_version: string;
   status: string;
+  storage_group: string;
   last_checked_at: string;
   created_at: string;
   updated_at: string;
@@ -103,10 +118,20 @@ export type Person = {
   mappings: Mapping[];
 };
 
+export type AccountLinkSuggestion = {
+  fingerprint: string;
+  name: string;
+  person_id?: string;
+  person_name?: string;
+  accounts: RemoteAccount[];
+  dismissed: boolean;
+};
+
 export type ProviderID = { namespace: string; value: string };
 
-export type SourceItem = {
+export type AccountItem = {
   id: string;
+  server_item_id: string;
   person_id: string;
   person_name: string;
   remote_account_id: string;
@@ -133,6 +158,29 @@ export type SourceItem = {
   match_reason: string;
 };
 
+export type ServerItem = {
+  id: string;
+  library_id: string;
+  connection_id: string;
+  connection_name: string;
+  provider_kind: ProviderKind;
+  remote_id: string;
+  media_type: "movie" | "episode";
+  title: string;
+  year?: number;
+  series_title?: string;
+  season_number?: number;
+  episode_number?: number;
+  duration_ms?: number;
+  path?: string;
+  direct_ids: ProviderID[];
+  series_ids: ProviderID[];
+  scanned_at: string;
+  canonical_id?: string;
+  match_status: "automatic" | "manual" | "suggested" | "conflict" | "unmatched";
+  match_reason: string;
+};
+
 export type Playback = {
   status: "unwatched" | "in_progress" | "watched";
   position_ms: number;
@@ -145,7 +193,7 @@ export type SyncMutation = {
   plan_id: string;
   idempotency_key: string;
   canonical_id: string;
-  destination: SourceItem;
+  destination: AccountItem;
   from: Playback;
   to: Playback;
   state: "pending" | "succeeded" | "failed";
@@ -169,7 +217,7 @@ export type Observation = {
   id: string;
   person_id: string;
   canonical_id: string;
-  source_item_id?: string;
+  account_item_id?: string;
   remote_account_id: string;
   provider_kind: ProviderKind;
   event_kind: "observed" | "outbound";
@@ -194,7 +242,24 @@ export type PlaybackConflict = {
   selected_observation_id?: string;
 };
 
-export type ReconcileReport = { observed: number; writes: number; active: number; failed: number; conflicts: number };
+export type ScanIssue = {
+  connection_id: string;
+  connection_name: string;
+  account_id: string;
+  account_name: string;
+  library_id?: string;
+  library_name?: string;
+  message: string;
+};
+
+export type ReconcileReport = {
+  observed: number;
+  writes: number;
+  active: number;
+  failed: number;
+  conflicts: number;
+  issues?: ScanIssue[];
+};
 
 export type AutomationSettings = {
   poll_interval_seconds: number;
@@ -204,8 +269,8 @@ export type AutomationSettings = {
 
 export type AutomationRun = ReconcileReport & {
   id: string;
-  trigger: "manual" | "webhook" | "poll" | "reconcile";
-  state: "running" | "completed" | "failed";
+  trigger: "manual" | "webhook" | "poll" | "reconcile" | "startup" | "retry";
+  state: "running" | "completed" | "degraded" | "failed";
   started_at: string;
   completed_at?: string;
   error_message?: string;
@@ -213,33 +278,94 @@ export type AutomationRun = ReconcileReport & {
 
 export type Webhook = { connection_id: string; path: string; created_at: string };
 
-export type AutomationView = { settings: AutomationSettings; runs: AutomationRun[]; webhooks: Webhook[] };
+export type AutomationStatus = {
+  state: "starting" | "checking" | "healthy" | "attention" | "degraded";
+  message: string;
+  last_check_at?: string;
+  last_success_at?: string;
+  next_check_at?: string;
+  failed: number;
+  conflicts: number;
+};
+
+export type NotificationSettings = {
+  enabled: boolean;
+  configured: boolean;
+  failure_threshold: number;
+  updated_at?: string;
+};
+
+export type NotificationSettingsInput = {
+  enabled: boolean;
+  webhook_url: string;
+  clear_webhook_url: boolean;
+  failure_threshold: number;
+};
+
+export type AutomationView = {
+  settings: AutomationSettings;
+  status: AutomationStatus;
+  notifications: NotificationSettings;
+  runs: AutomationRun[];
+  webhooks: Webhook[];
+};
 
 export type SyncView = { plans: SyncPlan[]; observations: Observation[]; conflicts: PlaybackConflict[] };
 
 export type MatchCandidate = {
   id: string;
-  person_id: string;
-  left_source_item_id: string;
-  right_source_item_id: string;
+  left_server_item_id: string;
+  right_server_item_id: string;
   status: "suggested" | "conflict";
   reason: string;
   evidence: string;
-  left: SourceItem;
-  right: SourceItem;
+  left: ServerItem;
+  right: ServerItem;
 };
 
 export type InventoryView = {
   summary: {
     items: number;
+    copies: number;
     matched: number;
+    matched_copies: number;
     suggested: number;
     conflicts: number;
     unmatched: number;
     last_scan_at?: string;
   };
-  items: SourceItem[];
+  items: ServerItem[];
+  groups: MediaGroup[];
   candidates: MatchCandidate[];
+  issues?: ScanIssue[];
+  pagination: {
+    offset: number;
+    limit: number;
+    total: number;
+  };
+  scan: InventoryScanStatus;
+};
+
+export type MediaGroup = {
+  canonical_id: string;
+  media_type: "movie" | "episode";
+  title: string;
+  year?: number;
+  series_title?: string;
+  season_number?: number;
+  episode_number?: number;
+  status: ServerItem["match_status"];
+  copies: ServerItem[];
+};
+
+export type InventoryPageView = "all" | "review" | "conflict" | "suggested" | "unmatched" | "matched";
+export type InventoryMediaType = "all" | "movie" | "episode";
+
+export type InventoryScanStatus = {
+  state: "idle" | "running" | "completed" | "failed";
+  started_at?: string;
+  completed_at?: string;
+  error?: string;
 };
 
 type Problem = {
@@ -304,11 +430,21 @@ export const api = {
     }),
   logout: () => request<void>("/api/v1/session", { method: "DELETE" }),
   overview: (signal?: AbortSignal) => request<Overview>("/api/v1/overview", { signal }),
-  activity: (signal?: AbortSignal) => request<{ activity: ActivityItem[] }>("/api/v1/activity", { signal }),
+  activity: (kind: ActivityKind, offset = 0, signal?: AbortSignal) => {
+    const parameters = new URLSearchParams({ kind, offset: String(offset), limit: "50" });
+    return request<ActivityPage>(`/api/v1/events?${parameters}`, { signal });
+  },
   connections: (signal?: AbortSignal) =>
     request<{ connections: Connection[] }>("/api/v1/connections", { signal }),
-  createConnection: (input: { kind: ProviderKind; name: string; base_url: string; token: string }) =>
+  createConnection: (input: { kind: ProviderKind; name: string; base_url: string; token: string; storage_group?: string }) =>
     request<Connection>("/api/v1/connections", { method: "POST", body: JSON.stringify(input) }),
+  updateConnection: (id: string, input: { name: string; base_url: string; token: string; storage_group: string }) =>
+    request<Connection>(`/api/v1/connections/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),
+  updateLibrary: (connectionID: string, libraryID: string, enabled: boolean) =>
+    request<Connection>(`/api/v1/connections/${encodeURIComponent(connectionID)}/libraries/${encodeURIComponent(libraryID)}`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    }),
   refreshConnection: (id: string) =>
     request<Connection>(`/api/v1/connections/${encodeURIComponent(id)}/refresh`, { method: "POST" }),
   provisionAccountCredential: (id: string, pin: string) =>
@@ -324,6 +460,16 @@ export const api = {
   deletePerson: (id: string) => request<void>(`/api/v1/people/${encodeURIComponent(id)}`, { method: "DELETE" }),
   availableAccounts: (signal?: AbortSignal) =>
     request<{ accounts: RemoteAccount[] }>("/api/v1/remote-accounts", { signal }),
+  accountLinkSuggestions: (includeDismissed = false, signal?: AbortSignal) =>
+    request<{ suggestions: AccountLinkSuggestion[] }>(`/api/v1/account-link-suggestions?include_dismissed=${includeDismissed}`, { signal }),
+  approveAccountLinkSuggestion: (fingerprint: string, name: string) =>
+    request<Person>(`/api/v1/account-link-suggestions/${encodeURIComponent(fingerprint)}/approve`, {
+      method: "POST", body: JSON.stringify({ name }),
+    }),
+  setAccountLinkSuggestionDismissed: (fingerprint: string, dismissed: boolean) =>
+    request<void>(`/api/v1/account-link-suggestions/${encodeURIComponent(fingerprint)}/dismissal`, {
+      method: "PUT", body: JSON.stringify({ dismissed }),
+    }),
   mapAccount: (personID: string, remoteAccountID: string) =>
     request<Mapping>(`/api/v1/people/${encodeURIComponent(personID)}/mappings`, {
       method: "POST",
@@ -334,10 +480,15 @@ export const api = {
       `/api/v1/people/${encodeURIComponent(personID)}/mappings/${encodeURIComponent(mappingID)}`,
       { method: "DELETE" },
     ),
-  inventory: (signal?: AbortSignal) => request<InventoryView>("/api/v1/inventory", { signal }),
-  scanInventory: () => request<InventoryView>("/api/v1/inventory/scan", { method: "POST" }),
+  inventory: (view: InventoryPageView, mediaType: InventoryMediaType, query = "", offset = 0, signal?: AbortSignal) => {
+    const parameters = new URLSearchParams({ view, offset: String(offset), limit: "50" });
+    if (mediaType !== "all") parameters.set("media_type", mediaType);
+    if (query) parameters.set("q", query);
+    return request<InventoryView>(`/api/v1/inventory?${parameters}`, { signal });
+  },
+  scanInventory: () => request<InventoryScanStatus>("/api/v1/inventory/scan", { method: "POST" }),
   approveMatchCandidate: (id: string) =>
-    request<InventoryView>(`/api/v1/match-candidates/${encodeURIComponent(id)}/approve`, { method: "POST" }),
+    request<void>(`/api/v1/match-candidates/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   syncView: (signal?: AbortSignal) => request<SyncView>("/api/v1/sync", { signal }),
   previewInitialSync: (personID: string, baselineAccountID: string) =>
     request<SyncPlan>(`/api/v1/people/${encodeURIComponent(personID)}/sync-preview`, {
@@ -355,6 +506,11 @@ export const api = {
   automation: (signal?: AbortSignal) => request<AutomationView>("/api/v1/automation", { signal }),
   updateAutomationSettings: (settings: AutomationSettings) =>
     request<AutomationSettings>("/api/v1/automation/settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
+  updateNotificationSettings: (settings: NotificationSettingsInput) =>
+    request<NotificationSettings>("/api/v1/automation/notifications", {
       method: "PUT",
       body: JSON.stringify(settings),
     }),

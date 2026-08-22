@@ -23,11 +23,11 @@ func (store *Store) SaveConnectionSnapshot(ctx context.Context, connection conne
 	query, args, err := store.builder.Insert("connections").
 		Columns(
 			"id", "kind", "name", "base_url", "server_id", "server_name", "server_version", "status",
-			"encrypted_token", "last_checked_at_unix", "created_at_unix", "updated_at_unix",
+			"storage_group", "encrypted_token", "last_checked_at_unix", "created_at_unix", "updated_at_unix",
 		).
 		Values(
 			connection.ID, connection.Kind, connection.Name, connection.BaseURL, connection.ServerID,
-			connection.ServerName, connection.ServerVersion, connection.Status, connection.EncryptedToken,
+			connection.ServerName, connection.ServerVersion, connection.Status, connection.StorageGroup, connection.EncryptedToken,
 			connection.LastCheckedAt.Unix(), connection.CreatedAt.Unix(), connection.UpdatedAt.Unix(),
 		).
 		Suffix(`ON CONFLICT (id) DO UPDATE SET
@@ -37,6 +37,7 @@ func (store *Store) SaveConnectionSnapshot(ctx context.Context, connection conne
 			server_name = excluded.server_name,
 			server_version = excluded.server_version,
 			status = excluded.status,
+			storage_group = excluded.storage_group,
 			encrypted_token = excluded.encrypted_token,
 			last_checked_at_unix = excluded.last_checked_at_unix,
 			updated_at_unix = excluded.updated_at_unix`).
@@ -62,7 +63,11 @@ func (store *Store) SaveConnectionSnapshot(ctx context.Context, connection conne
 				name = excluded.name,
 				is_administrator = excluded.is_administrator,
 				is_disabled = excluded.is_disabled,
-				credential_state = excluded.credential_state,
+				credential_state = CASE
+					WHEN remote_accounts.credential_state = 'account' AND excluded.encrypted_token IS NULL
+					THEN remote_accounts.credential_state
+					ELSE excluded.credential_state
+				END,
 				encrypted_token = COALESCE(excluded.encrypted_token, remote_accounts.encrypted_token),
 				last_seen_at_unix = excluded.last_seen_at_unix`).
 			ToSql()
@@ -191,10 +196,46 @@ func (store *Store) UpdateRemoteAccountCredential(
 	return nil
 }
 
+func (store *Store) UpdateLibraryEnabled(ctx context.Context, connectionID, libraryID string, enabled bool) error {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin library update: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	query, args, err := store.builder.Update("libraries").
+		Set("enabled", enabled).
+		Where(sq.Eq{"id": libraryID, "connection_id": connectionID}).
+		ToSql()
+	if err != nil {
+		return fmt.Errorf("build library update: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("update library: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	if !enabled {
+		deleteQuery, deleteArgs, err := store.builder.Delete("server_items").Where(sq.Eq{"library_id": libraryID}).ToSql()
+		if err != nil {
+			return fmt.Errorf("build excluded library cleanup: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, deleteQuery, deleteArgs...); err != nil {
+			return fmt.Errorf("clean excluded library inventory: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit library update: %w", err)
+	}
+	return nil
+}
+
 func (store *Store) connectionSelect() sq.SelectBuilder {
 	return store.builder.Select(
 		"id", "kind", "name", "base_url", "server_id", "server_name", "server_version", "status",
-		"encrypted_token", "last_checked_at_unix", "created_at_unix", "updated_at_unix",
+		"storage_group", "encrypted_token", "last_checked_at_unix", "created_at_unix", "updated_at_unix",
 	).From("connections")
 }
 
@@ -208,7 +249,7 @@ func scanConnection(row scanner) (connections.Connection, error) {
 	var lastCheckedAt, createdAt, updatedAt int64
 	err := row.Scan(
 		&connection.ID, &kind, &connection.Name, &connection.BaseURL, &connection.ServerID,
-		&connection.ServerName, &connection.ServerVersion, &connection.Status, &connection.EncryptedToken,
+		&connection.ServerName, &connection.ServerVersion, &connection.Status, &connection.StorageGroup, &connection.EncryptedToken,
 		&lastCheckedAt, &createdAt, &updatedAt,
 	)
 	if err != nil {

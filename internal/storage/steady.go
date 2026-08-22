@@ -16,7 +16,7 @@ import (
 
 func (store *Store) LatestObservedBySource(ctx context.Context) (map[string]syncdomain.Observation, error) {
 	query, args, err := store.observationSelect().Where(sq.Eq{"event_kind": "observed"}).
-		Where("source_item_id IS NOT NULL").OrderBy("recorded_at_unix_nano DESC").ToSql()
+		Where("account_item_id IS NOT NULL").OrderBy("recorded_at_unix_nano DESC").ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build latest observations query: %w", err)
 	}
@@ -31,9 +31,9 @@ func (store *Store) LatestObservedBySource(ctx context.Context) (map[string]sync
 		if err != nil {
 			return nil, fmt.Errorf("scan latest observation: %w", err)
 		}
-		if observation.SourceItemID != "" {
-			if _, exists := result[observation.SourceItemID]; !exists {
-				result[observation.SourceItemID] = observation
+		if observation.AccountItemID != "" {
+			if _, exists := result[observation.AccountItemID]; !exists {
+				result[observation.AccountItemID] = observation
 			}
 		}
 	}
@@ -61,9 +61,9 @@ func (store *Store) RecordObservation(ctx context.Context, observation syncdomai
 	return affected > 0, nil
 }
 
-func (store *Store) RecentOutboundMatch(ctx context.Context, sourceItemID string, playback providers.Playback, since time.Time) (bool, error) {
+func (store *Store) RecentOutboundMatch(ctx context.Context, accountItemID string, playback providers.Playback, since time.Time) (bool, error) {
 	query, args, err := store.builder.Select("COUNT(*)").From("playback_observations").Where(sq.Eq{
-		"source_item_id": sourceItemID, "event_kind": "outbound", "playback_status": playback.Status,
+		"account_item_id": accountItemID, "event_kind": "outbound", "playback_status": playback.Status,
 	}).Where(sq.GtOrEq{"observed_at_unix": since.Unix()}).
 		Where("ABS(position_ms - ?) <= ?", playback.PositionMS, 1_000).ToSql()
 	if err != nil {
@@ -192,14 +192,14 @@ func (store *Store) PropagationState(ctx context.Context, key string) (string, e
 	return state, nil
 }
 
-func (store *Store) SavePropagation(ctx context.Context, key string, source syncdomain.Observation, destination inventory.SourceItem, state, errorMessage string, at time.Time, outbound *syncdomain.Observation) error {
+func (store *Store) SavePropagation(ctx context.Context, key string, source syncdomain.Observation, destination inventory.AccountItem, state, errorMessage string, at time.Time, outbound *syncdomain.Observation) error {
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin propagation result: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	query, args, err := store.builder.Insert("propagation_writes").Columns(
-		"idempotency_key", "source_observation_id", "destination_source_item_id", "state", "error_message", "attempted_at_unix",
+		"idempotency_key", "source_observation_id", "destination_account_item_id", "state", "error_message", "attempted_at_unix",
 	).Values(key, source.ID, destination.ID, state, errorMessage, at.Unix()).Suffix(`ON CONFLICT (idempotency_key) DO UPDATE SET
 		state = excluded.state, error_message = excluded.error_message, attempted_at_unix = excluded.attempted_at_unix`).ToSql()
 	if err != nil {
@@ -307,7 +307,7 @@ func (store *Store) observationsByIDs(ctx context.Context, ids []string) (map[st
 
 func (store *Store) observationSelect() sq.SelectBuilder {
 	return store.builder.Select(
-		"id", "person_id", "canonical_id", "source_item_id", "remote_account_id", "provider_kind",
+		"id", "person_id", "canonical_id", "account_item_id", "remote_account_id", "provider_kind",
 		"event_kind", "playback_status", "position_ms", "duration_ms", "last_played_at_unix",
 		"observed_at_unix", "action_at_unix", "time_quality", "explicit_action", "provenance", "fingerprint",
 	).From("playback_observations")
@@ -321,11 +321,11 @@ func (store *Store) observationInsert(observation syncdomain.Observation) sq.Ins
 		observation.TimeQuality = "observed"
 	}
 	return store.builder.Insert("playback_observations").Columns(
-		"id", "person_id", "canonical_id", "source_item_id", "remote_account_id", "provider_kind",
+		"id", "person_id", "canonical_id", "account_item_id", "remote_account_id", "provider_kind",
 		"event_kind", "playback_status", "position_ms", "duration_ms", "last_played_at_unix",
 		"observed_at_unix", "recorded_at_unix_nano", "action_at_unix", "time_quality", "explicit_action", "provenance", "fingerprint",
 	).Values(
-		observation.ID, observation.PersonID, observation.CanonicalID, nullableString(observation.SourceItemID),
+		observation.ID, observation.PersonID, observation.CanonicalID, nullableString(observation.AccountItemID),
 		observation.RemoteAccountID, observation.ProviderKind, observation.EventKind, observation.Playback.Status,
 		observation.Playback.PositionMS, observation.Playback.DurationMS, nullableTimeUnix(observation.Playback.LastPlayedAt),
 		observation.ObservedAt.Unix(), observation.ObservedAt.UnixNano(), observation.ActionAt.Unix(), observation.TimeQuality,
@@ -335,12 +335,12 @@ func (store *Store) observationInsert(observation syncdomain.Observation) sq.Ins
 
 func scanObservation(row scanner) (syncdomain.Observation, error) {
 	var observation syncdomain.Observation
-	var sourceItemID sql.NullString
+	var accountItemID sql.NullString
 	var providerKind, playbackStatus string
 	var lastPlayedAt sql.NullInt64
 	var observedAt, actionAt int64
 	if err := row.Scan(
-		&observation.ID, &observation.PersonID, &observation.CanonicalID, &sourceItemID,
+		&observation.ID, &observation.PersonID, &observation.CanonicalID, &accountItemID,
 		&observation.RemoteAccountID, &providerKind, &observation.EventKind, &playbackStatus,
 		&observation.Playback.PositionMS, &observation.Playback.DurationMS, &lastPlayedAt,
 		&observedAt, &actionAt, &observation.TimeQuality, &observation.ExplicitAction,
@@ -348,8 +348,8 @@ func scanObservation(row scanner) (syncdomain.Observation, error) {
 	); err != nil {
 		return syncdomain.Observation{}, err
 	}
-	if sourceItemID.Valid {
-		observation.SourceItemID = sourceItemID.String
+	if accountItemID.Valid {
+		observation.AccountItemID = accountItemID.String
 	}
 	observation.ProviderKind = providers.Kind(providerKind)
 	observation.Playback.Status = providers.PlaybackStatus(playbackStatus)

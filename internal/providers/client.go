@@ -3,7 +3,7 @@ package providers
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -25,13 +25,13 @@ func (client providerClient) getJSON(ctx context.Context, endpoint Endpoint, req
 
 func (client providerClient) getJSONWithHeaders(ctx context.Context, endpoint Endpoint, requestPath string, headers http.Header, target any) error {
 	return client.do(ctx, http.MethodGet, endpoint, requestPath, "application/json", headers, func(reader io.Reader) error {
-		return json.NewDecoder(reader).Decode(target)
+		return json.UnmarshalRead(reader, target)
 	})
 }
 
 func (client providerClient) postJSON(ctx context.Context, endpoint Endpoint, requestPath string, target any) error {
 	return client.do(ctx, http.MethodPost, endpoint, requestPath, "application/json", nil, func(reader io.Reader) error {
-		return json.NewDecoder(reader).Decode(target)
+		return json.UnmarshalRead(reader, target)
 	})
 }
 

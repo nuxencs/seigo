@@ -40,10 +40,13 @@ func run(logger *slog.Logger) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
+	databaseStartedAt := time.Now()
+	logger.Info("preparing database")
 	store, err := storage.Open(ctx, applicationConfig.DatabaseURL)
 	if err != nil {
 		return err
 	}
+	logger.Info("database ready", "database", store.Dialect(), "duration_ms", time.Since(databaseStartedAt).Milliseconds())
 	defer func() {
 		if closeErr := store.Close(); closeErr != nil {
 			logger.Error("close database", "error", closeErr)

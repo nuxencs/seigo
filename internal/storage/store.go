@@ -72,6 +72,10 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := store.finalizeInventoryOwnership(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return store, nil
 }
 
@@ -81,6 +85,10 @@ func (store *Store) Close() error {
 
 func (store *Store) Dialect() Dialect {
 	return store.dialect
+}
+
+func (store *Store) Ping(ctx context.Context) error {
+	return store.db.PingContext(ctx)
 }
 
 func (store *Store) HasOperator(ctx context.Context) (bool, error) {

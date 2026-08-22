@@ -1,0 +1,36 @@
+@layer base {
+  :root {
+    color: var(--color-ink);
+    background: var(--color-page);
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    scrollbar-gutter: stable;
+    scrollbar-color: var(--color-scroll-thumb) var(--color-scroll-track);
+  }
+
+  :root:has(.detail-dialog[open]) { overflow: hidden; }
+
+  * { @apply box-border caret-action; }
+  html, body, #root { @apply m-0 min-h-full; }
+  body { @apply min-h-screen min-w-80 bg-page font-sans text-sm leading-[1.45]; }
+  button, input, select { font: inherit; }
+  button { @apply text-inherit; }
+  a { @apply text-action-dark underline-offset-[3px]; }
+  ::selection { @apply bg-selection text-selection-ink; }
+  *::-webkit-scrollbar { @apply size-2.5; }
+  *::-webkit-scrollbar-track { @apply bg-scroll-track; }
+  *::-webkit-scrollbar-thumb { @apply rounded-[5px] border-2 border-solid border-scroll-track bg-scroll-thumb; }
+
+  button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+    @apply outline-2 outline-offset-2 outline-focus;
+  }
+
+  button:disabled { @apply cursor-not-allowed opacity-[0.58]; }
+  h1, h2, h3, p { @apply mt-0; }
+  h1, h2, h3 { @apply text-heading; }
+  h1 { @apply mb-1 text-[1.55rem] leading-[1.2] font-[650] tracking-[-0.02em]; }
+  h2 { @apply mb-0 text-base font-[650]; }
+  h3 { @apply mb-[0.15rem] text-[0.95rem] font-[650]; }
+  small { @apply text-ink-muted; }
+  code { @apply font-mono text-[0.78rem] text-code [overflow-wrap:anywhere]; }
+}

@@ -1,65 +1,76 @@
+import { useQuery } from "@tanstack/react-query";
+import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Eye, Radio, Send } from "lucide-react";
-import { AppShell } from "../components/AppShell";
-import { api, type ActivityItem } from "../lib/api";
+import { ActivityDetailDialog } from "../components/ActivityDetailDialog";
+import { ActivityTableSkeletonRows } from "../components/LoadingSkeleton";
+import { MotionPage } from "../components/MotionPage";
+import { PaginationBar } from "../components/PaginationBar";
+import { api, type ActivityItem, type ActivityKind, type ActivityPage as ActivityPageData } from "../lib/api";
+import { activityFilterLabel, plainActivityKind, plainActivityState } from "../lib/activity-presentation";
+import { paginationRangeLabel } from "../lib/pagination";
+import { activityRoute } from "../router";
 
-type ActivityPageProps = {
-  username: string;
-  onLogout: () => void;
-};
+const filters: ActivityKind[] = ["all", "playback", "conflict", "run"];
+const features = tableFeatures({});
+const columnHelper = createColumnHelper<typeof features, ActivityItem>();
 
-const filters = ["all", "playback", "conflict", "run"] as const;
+const emptyPage: ActivityPageData = { activity: [], pagination: { offset: 0, limit: 50, total: 0, has_more: false } };
 
-export function ActivityPage({ username, onLogout }: ActivityPageProps) {
-  const [activity, setActivity] = useState<ActivityItem[]>([]);
-  const [filter, setFilter] = useState<(typeof filters)[number]>("all");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+export function ActivityPage() {
+  const navigate = useNavigate({ from: "/activity" });
+  const search = activityRoute.useSearch();
+  const filter = search.kind;
+  const offset = (search.page - 1) * 50;
+  const [selectedActivity, setSelectedActivity] = useState<ActivityItem | null>(null);
+  const activity = useQuery({
+    queryKey: ["activity", filter, offset],
+    queryFn: ({ signal }) => api.activity(filter, offset, signal),
+    placeholderData: (previousData, previousQuery) => previousQuery?.queryKey[1] === filter ? previousData : undefined,
+    refetchInterval: 30_000,
+  });
+  const page = activity.data ?? emptyPage;
+  const visibleRange = activity.isPending ? "Loading..." : paginationRangeLabel(page.pagination);
+  const columns = useMemo(() => columnHelper.columns([
+    columnHelper.accessor("title", {
+      header: "Event",
+      cell: (cell) => <div className="table-primary"><button className="detail-trigger detail-trigger--strong" onClick={() => setSelectedActivity(cell.row.original)} type="button">{cell.getValue()}</button><small>{cell.row.original.detail}</small></div>,
+    }),
+    columnHelper.accessor("kind", { header: "Type", cell: (cell) => plainActivityKind(cell.getValue()) }),
+    columnHelper.accessor("state", { header: "Status", cell: (cell) => <span className={`state-tag state-tag--${cell.getValue()}`}>{plainActivityState(cell.getValue())}</span> }),
+    columnHelper.accessor("at", { header: "Time", cell: (cell) => <time dateTime={cell.getValue()}>{new Date(cell.getValue()).toLocaleString()}</time> }),
+  ]), []);
+  const table = useTable({ features, columns, data: page.activity });
 
+  const totalPages = Math.max(1, Math.ceil(page.pagination.total / page.pagination.limit));
   useEffect(() => {
-    const controller = new AbortController();
-    api.activity(controller.signal)
-      .then((result) => setActivity(result.activity))
-      .catch((requestError: unknown) => {
-        if (requestError instanceof DOMException && requestError.name === "AbortError") return;
-        setError(requestError instanceof Error ? requestError.message : "Activity could not be loaded.");
-      })
-      .finally(() => setLoading(false));
-    return () => controller.abort();
-  }, []);
-
-  const visible = useMemo(() => filter === "all" ? activity : activity.filter((item) => item.kind === filter), [activity, filter]);
-
-  async function logout() {
-    try {
-      await api.logout();
-    } finally {
-      onLogout();
+    if (!activity.isFetching && search.page > totalPages) {
+      void navigate({ search: (current) => ({ ...current, page: totalPages }), replace: true, resetScroll: false });
     }
-  }
+  }, [activity.isFetching, navigate, search.page, totalPages]);
+
+  function changeFilter(nextFilter: ActivityKind) { void navigate({ search: { kind: nextFilter, page: 1 } }); }
+  function changePage(nextPage: number) { void navigate({ search: (current) => ({ ...current, page: nextPage }), resetScroll: false }); }
 
   return (
-    <AppShell username={username} statusLabel="Observation journal" statusDetail={`${activity.length} retained events`} onLogout={logout}>
-      <main className="resource-page activity-page">
-        <header className="resource-header">
-          <h1>Activity</h1>
-          <p>Every observed state, outbound write, blocked decision, and reconciliation run stays visible here with its source.</p>
-        </header>
-        {error && <div className="page-message page-message--error" role="alert">{error}</div>}
-        <section className="activity-ledger" aria-labelledby="activity-ledger-title">
-          <header><h2 id="activity-ledger-title">Observation journal</h2><div className="activity-filters" aria-label="Filter journal">
-            {filters.map((value) => <button aria-pressed={filter === value} key={value} onClick={() => setFilter(value)} type="button">{value}</button>)}
-          </div></header>
-          {!loading && visible.length === 0 && <div className="resource-empty"><Radio aria-hidden="true" /><strong>No matching activity</strong><p>Run a synchronization or change playback state on a mapped server.</p></div>}
-          <ol className="activity-list">
-            {visible.map((item) => <li key={item.id}>
-              <span className={`activity-icon activity-icon--${item.state}`}>{item.state === "blocked" || item.state === "failed" ? <AlertTriangle aria-hidden="true" /> : item.state === "observation" ? <Eye aria-hidden="true" /> : item.state === "write" ? <Send aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}</span>
-              <div><strong>{item.title}</strong><p>{item.detail}</p><small className="event-meta">{item.kind} · {item.state}</small></div>
-              <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>
-            </li>)}
-          </ol>
-        </section>
-      </main>
-    </AppShell>
+    <MotionPage>
+      <header className="page-header">
+        <div><h1>Activity</h1><p>Recent checks, changes, and items that need attention.</p></div>
+        <div className="segmented" aria-label="Filter activity">{filters.map((value) => <button aria-pressed={filter === value} key={value} onClick={() => changeFilter(value)} type="button">{activityFilterLabel(value)}</button>)}</div>
+      </header>
+
+      {activity.isError && <div className="message message--error" role="alert">{activity.error.message}</div>}
+
+      <section aria-busy={activity.isFetching} className="panel table-panel" aria-label="Activity list">
+        <div className="panel-heading"><h2>{filter === "all" ? "All activity" : activityFilterLabel(filter)}</h2><span>{visibleRange}</span></div>
+        <div className="table-scroll"><table className="data-table activity-table"><colgroup><col /><col /><col /><col /></colgroup><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : <table.FlexRender header={header} />}</th>)}</tr>)}</thead><tbody>{activity.isPending
+          ? <ActivityTableSkeletonRows />
+          : page.activity.length === 0
+            ? <tr><td className="table-empty-cell" colSpan={4}>No activity matches this filter.</td></tr>
+            : table.getRowModel().rows.map((row) => <tr key={row.id}>{row.getAllCells().map((cell) => <td key={cell.id}><table.FlexRender cell={cell} /></td>)}</tr>)}</tbody></table>{activity.isPending && <span className="sr-only" role="status">Loading activity</span>}</div>
+        <PaginationBar fetching={activity.isFetching} onPage={changePage} page={search.page} pagination={page.pagination} />
+      </section>
+      <ActivityDetailDialog activity={selectedActivity} onClose={() => setSelectedActivity(null)} />
+    </MotionPage>
   );
 }
