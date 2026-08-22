@@ -19,6 +19,21 @@ Restore into an empty data directory:
 
 Do not copy a live SQLite database without also copying its `-wal` and `-shm` files. A stopped-service copy is the preferred direct path.
 
+## SQLite compaction
+
+SQLite normally reuses freed pages. It does not always return them to the file system. Compaction is optional. Use it after a large deletion or migration when disk space matters.
+
+1. Stop `seigo`.
+2. Back up the database and secret key.
+3. Make sure the data volume has temporary free space close to the current database size.
+4. Run the command with the normal database configuration:
+
+```sh
+SEIGO_DATABASE_URL=sqlite:///var/lib/seigo/seigo.db ./seigo database compact
+```
+
+The command checkpoints the write-ahead log, rebuilds the SQLite file, refreshes planner data, and reports the space before and after. Do not run it while another `seigo` process uses the database. PostgreSQL installations must use their database administrator's maintenance process instead.
+
 ## PostgreSQL backup
 
 Stop `seigo` or prevent configuration changes during the backup. Save the database and key:

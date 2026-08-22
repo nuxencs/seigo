@@ -54,9 +54,28 @@ func (server *Server) inventoryView(writer http.ResponseWriter, request *http.Re
 		writeProblem(writer, http.StatusBadRequest, "invalid_inventory_filter", "q must be 100 characters or fewer")
 		return
 	}
+	includeSummary := request.URL.Query().Get("include_summary")
+	if includeSummary != "" && includeSummary != "true" && includeSummary != "false" {
+		writeProblem(writer, http.StatusBadRequest, "invalid_inventory_filter", "include_summary must be true or false")
+		return
+	}
 	view, err := server.inventory.Page(request.Context(), inventory.PageRequest{
-		Offset: offset, Limit: limit, View: pageView, MediaType: mediaType, Query: query,
+		Offset: offset, Limit: limit, View: pageView, MediaType: mediaType, Query: query, SkipSummary: includeSummary == "false",
 	})
+	if err != nil {
+		server.internalError(writer, request, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, view)
+}
+
+func (server *Server) inventorySummary(writer http.ResponseWriter, request *http.Request) {
+	mediaType := providers.MediaType(request.URL.Query().Get("media_type"))
+	if !inventory.ValidMediaType(mediaType) {
+		writeProblem(writer, http.StatusBadRequest, "invalid_inventory_filter", "media_type must be movie or episode")
+		return
+	}
+	view, err := server.inventory.SummaryView(request.Context(), mediaType)
 	if err != nil {
 		server.internalError(writer, request, err)
 		return
@@ -105,6 +124,19 @@ func (server *Server) syncView(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	writeJSON(writer, http.StatusOK, view)
+}
+
+func (server *Server) getSyncPlan(writer http.ResponseWriter, request *http.Request) {
+	plan, err := server.sync.Plan(request.Context(), chi.URLParam(request, "id"))
+	if err != nil {
+		if errors.Is(err, syncdomain.ErrPlanNotFound) {
+			writeProblem(writer, http.StatusNotFound, "plan_not_found", "The synchronization plan does not exist.")
+			return
+		}
+		server.internalError(writer, request, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, plan)
 }
 
 func (server *Server) previewInitialSync(writer http.ResponseWriter, request *http.Request) {

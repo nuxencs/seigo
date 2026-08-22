@@ -3,9 +3,11 @@ package providers
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -128,6 +130,47 @@ func TestNormalizeBaseURL(t *testing.T) {
 	}
 }
 
+func TestProviderRequestMetricsMeasureDecodedResponsesAndConcurrency(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	started := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		started <- struct{}{}
+		<-release
+		_, _ = writer.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(server.Close)
+
+	metrics := NewRequestMetrics()
+	ctx := WithRequestMetrics(context.Background(), metrics)
+	client := providerClient{httpClient: server.Client(), kind: Jellyfin}
+	errors := make(chan error, 2)
+	for range 2 {
+		go func() {
+			var response struct {
+				OK bool `json:"ok"`
+			}
+			errors <- client.getJSON(ctx, Endpoint{BaseURL: server.URL}, "/items", &response)
+		}()
+	}
+	<-started
+	<-started
+	close(release)
+	for range 2 {
+		if err := <-errors; err != nil {
+			t.Fatalf("getJSON() error = %v", err)
+		}
+	}
+
+	snapshot := metrics.Snapshot()
+	if snapshot.Requests != 2 || snapshot.ResponseBytes != 22 || snapshot.MaxConcurrent != 2 {
+		t.Fatalf("request metrics = %#v", snapshot)
+	}
+	if snapshot.RequestDuration <= 0 || snapshot.ActiveDuration <= 0 || snapshot.ActiveDuration > snapshot.RequestDuration {
+		t.Fatalf("request durations = %#v", snapshot)
+	}
+}
+
 func TestProviderCapabilities(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []Kind{Plex, Jellyfin, Emby} {
@@ -157,7 +200,7 @@ func TestMediaBrowserAdaptersMeetInventoryContract(t *testing.T) {
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				if request.URL.Path != "/Users/user-1/Items" || request.URL.Query().Get("Recursive") != "true" {
+				if request.URL.Path != "/Users/user-1/Items" || request.URL.Query().Get("Recursive") != "true" || request.URL.Query().Get("Limit") != "1000" {
 					t.Errorf("inventory request = %s?%s", request.URL.Path, request.URL.RawQuery)
 				}
 				writeTestJSON(t, writer, map[string]any{"TotalRecordCount": 3, "Items": []any{
@@ -182,6 +225,9 @@ func TestMediaBrowserAdaptersMeetInventoryContract(t *testing.T) {
 func TestPlexAdapterMeetsInventoryContract(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("X-Plex-Container-Size") != "1000" {
+			t.Errorf("X-Plex-Container-Size = %q, want 1000", request.Header.Get("X-Plex-Container-Size"))
+		}
 		switch request.URL.Query().Get("type") {
 		case "2":
 			writeTestJSON(t, writer, map[string]any{"MediaContainer": map[string]any{"Metadata": []any{
@@ -203,6 +249,47 @@ func TestPlexAdapterMeetsInventoryContract(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].SeriesIDs[0].Value != "371980" || items[0].Path == "" {
 		t.Fatalf("ReadInventory() = %#v", items)
+	}
+}
+
+func TestMediaBrowserPlaybackReadContract(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/Users/user-1/Items/episode-1" {
+			t.Errorf("playback request path = %q", request.URL.Path)
+		}
+		writeTestJSON(t, writer, map[string]any{
+			"Id": "episode-1", "RunTimeTicks": 3_000_000_000,
+			"UserData": map[string]any{"PlaybackPositionTicks": 1_500_000_000, "LastPlayedDate": "2026-08-22T10:00:00Z"},
+		})
+	}))
+	t.Cleanup(server.Close)
+	adapter := NewMediaBrowserAdapter(Jellyfin, server.Client())
+	playback, found, err := adapter.ReadPlayback(context.Background(), PlaybackReadRequest{
+		Endpoint: Endpoint{BaseURL: server.URL}, AccountRemoteID: "user-1", RemoteItemID: "episode-1",
+	})
+	if err != nil || !found || playback.Status != PlaybackInProgress || playback.PositionMS != 150_000 || playback.DurationMS != 300_000 {
+		t.Fatalf("ReadPlayback() = %#v, %t, %v", playback, found, err)
+	}
+}
+
+func TestPlexPlaybackReadContract(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/library/metadata/movie-1" {
+			t.Errorf("playback request path = %q", request.URL.Path)
+		}
+		writeTestJSON(t, writer, map[string]any{"MediaContainer": map[string]any{"Metadata": []any{
+			map[string]any{"ratingKey": "movie-1", "duration": 300000, "viewCount": 1, "lastViewedAt": 1_777_000_000},
+		}}})
+	}))
+	t.Cleanup(server.Close)
+	adapter := NewPlexAdapter(server.Client(), "https://plex.invalid")
+	playback, found, err := adapter.ReadPlayback(context.Background(), PlaybackReadRequest{
+		Endpoint: Endpoint{BaseURL: server.URL}, RemoteItemID: "movie-1",
+	})
+	if err != nil || !found || playback.Status != PlaybackWatched || playback.DurationMS != 300_000 || playback.LastPlayedAt.IsZero() {
+		t.Fatalf("ReadPlayback() = %#v, %t, %v", playback, found, err)
 	}
 }
 
@@ -368,6 +455,42 @@ func TestPlexPlaybackWriteContract(t *testing.T) {
 	}
 	if second := <-received; second.method != http.MethodPost || second.path != "/:/timeline/" || second.state != "stopped" {
 		t.Fatalf("second Plex request = %#v", second)
+	}
+}
+
+func TestProviderClientDecodesResponseStream(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(writer, `{"value":"streamed"}`)
+	}))
+	t.Cleanup(server.Close)
+	var response struct {
+		Value string `json:"value"`
+	}
+	client := providerClient{httpClient: server.Client(), kind: Jellyfin}
+	if err := client.getJSON(context.Background(), Endpoint{BaseURL: server.URL}, "/", &response); err != nil {
+		t.Fatalf("getJSON() error = %v", err)
+	}
+	if response.Value != "streamed" {
+		t.Fatalf("getJSON() value = %q", response.Value)
+	}
+}
+
+func TestProviderClientRejectsOversizedResponse(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(writer, `{"value":"`)
+		_, _ = io.WriteString(writer, strings.Repeat("x", maximumResponseSize))
+		_, _ = io.WriteString(writer, `"}`)
+	}))
+	t.Cleanup(server.Close)
+	var response struct {
+		Value string `json:"value"`
+	}
+	client := providerClient{httpClient: server.Client(), kind: Jellyfin}
+	err := client.getJSON(context.Background(), Endpoint{BaseURL: server.URL}, "/", &response)
+	if !errors.Is(err, errProviderResponseTooLarge) {
+		t.Fatalf("getJSON() error = %v, want response size error", err)
 	}
 }
 

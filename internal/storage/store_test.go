@@ -229,6 +229,20 @@ func testConnectionAndPeopleStore(t *testing.T, store *Store, now time.Time) {
 	if err != nil || len(storedItems) != 2 || len(storedItems[0].DirectIDs) != 1 {
 		t.Fatalf("ListAccountItems() = %#v, %v", storedItems, err)
 	}
+	updated, err := store.UpdateAccountPlayback(context.Background(), accountOne.ID, connection.ID, "movie-1", providers.Playback{
+		Status: providers.PlaybackInProgress, PositionMS: 45_000, DurationMS: 300_000, LastPlayedAt: now,
+	})
+	if err != nil || !updated {
+		t.Fatalf("UpdateAccountPlayback() = %t, %v", updated, err)
+	}
+	updatedItems, err := store.LookupAccountItems(context.Background(), inventory.LookupRequest{SourceIDs: []string{"source-1"}})
+	if err != nil || len(updatedItems) != 1 || updatedItems[0].Playback.Status != providers.PlaybackInProgress || updatedItems[0].Playback.PositionMS != 45_000 {
+		t.Fatalf("updated account playback = %#v, %v", updatedItems, err)
+	}
+	updated, err = store.UpdateAccountPlayback(context.Background(), accountOne.ID, connection.ID, "missing", providers.Playback{})
+	if err != nil || updated {
+		t.Fatalf("UpdateAccountPlayback(missing) = %t, %v", updated, err)
+	}
 	serverItems, err := store.ListServerItems(context.Background())
 	if err != nil {
 		t.Fatalf("ListServerItems() error = %v", err)
@@ -252,6 +266,10 @@ func testConnectionAndPeopleStore(t *testing.T, store *Store, now time.Time) {
 	if err != nil || len(page.Groups) != 1 || len(page.Items) != 0 || page.Pagination.Total != 2 || page.Pagination.Limit != 1 {
 		t.Fatalf("InventoryPage() = %#v, %v", page, err)
 	}
+	pageWithoutSummary, err := store.InventoryPage(context.Background(), inventory.PageRequest{Limit: 1, SkipSummary: true})
+	if err != nil || len(pageWithoutSummary.Groups) != 1 || pageWithoutSummary.Pagination.Total != 2 || pageWithoutSummary.Summary != (inventory.Summary{}) {
+		t.Fatalf("InventoryPage(skip summary) = %#v, %v", pageWithoutSummary, err)
+	}
 	reviewPage, err := store.InventoryPage(context.Background(), inventory.PageRequest{View: inventory.PageViewReview})
 	if err != nil || len(reviewPage.Candidates) != 1 || len(reviewPage.Items) != 0 || reviewPage.Pagination.Total != 1 {
 		t.Fatalf("InventoryPage(review) = %#v, %v", reviewPage, err)
@@ -271,6 +289,14 @@ func testConnectionAndPeopleStore(t *testing.T, store *Store, now time.Time) {
 	playbackActivityCount, err := store.ActivityCount(context.Background(), "playback")
 	if err != nil || playbackActivityCount != 0 {
 		t.Fatalf("ActivityCount(playback) = %d, %v, want 0", playbackActivityCount, err)
+	}
+	activityPage, activityTotal, err := store.ActivityPage(context.Background(), "all", 0, 1)
+	if err != nil || activityTotal != 1 || len(activityPage) != 1 || activityPage[0].Source != "run" || activityPage[0].ID != run.ID {
+		t.Fatalf("ActivityPage(all) = %#v, %d, %v", activityPage, activityTotal, err)
+	}
+	emptyActivityPage, activityTotal, err := store.ActivityPage(context.Background(), "all", 1, 1)
+	if err != nil || activityTotal != 1 || len(emptyActivityPage) != 0 {
+		t.Fatalf("ActivityPage(all, past end) = %#v, %d, %v", emptyActivityPage, activityTotal, err)
 	}
 	searchedReviewPage, err := store.InventoryPage(context.Background(), inventory.PageRequest{View: inventory.PageViewReview, Query: "contact"})
 	if err != nil || len(searchedReviewPage.Candidates) != 1 || searchedReviewPage.Pagination.Total != 1 {
@@ -368,7 +394,8 @@ func testConnectionAndPeopleStore(t *testing.T, store *Store, now time.Time) {
 		t.Fatalf("MarkPersonInitialized() error = %v", err)
 	}
 	syncView, err := store.SyncView(context.Background())
-	if err != nil || len(syncView.Plans) != 1 || syncView.Plans[0].Status != syncdomain.PlanApplied || len(syncView.Observations) != 1 {
+	if err != nil || len(syncView.Plans) != 1 || syncView.Plans[0].Status != syncdomain.PlanApplied ||
+		syncView.Plans[0].MutationCount != 1 || len(syncView.Plans[0].Mutations) != 0 || len(syncView.Observations) != 1 {
 		t.Fatalf("SyncView() = %#v, %v", syncView, err)
 	}
 	if err := store.UpdateLibraryEnabled(context.Background(), connection.ID, "library-1", false); err != nil {

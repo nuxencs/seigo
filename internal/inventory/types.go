@@ -48,6 +48,14 @@ type AccountItem struct {
 	MatchReason     string                 `json:"match_reason"`
 }
 
+// AccountSnapshot is one successful account-library read. Failed reads are
+// omitted so storage keeps the last known snapshot for that scope.
+type AccountSnapshot struct {
+	AccountID string
+	LibraryID string
+	Items     []AccountItem
+}
+
 // ServerItem is one media copy stored by one server library. It owns media
 // identity and match evidence. Account-specific access and playback state are
 // projected through AccountItem.
@@ -167,11 +175,21 @@ type PageRequest struct {
 	View      PageView
 	MediaType providers.MediaType
 	Query     string
+	// SkipSummary avoids the aggregate summary queries when the caller loads
+	// summary data through the dedicated summary endpoint.
+	SkipSummary bool
 }
 
 type LookupRequest struct {
 	SourceIDs    []string
 	CanonicalIDs []string
+}
+
+type PlaybackRefreshRequest struct {
+	ConnectionID    string
+	AccountRemoteID string
+	AccountName     string
+	RemoteItemID    string
 }
 
 func (request PageRequest) Normalize() PageRequest {
@@ -225,6 +243,12 @@ type Page struct {
 	Issues     []ScanIssue  `json:"issues,omitempty"`
 	Pagination Pagination   `json:"pagination"`
 	Scan       ScanStatus   `json:"scan"`
+}
+
+type SummaryView struct {
+	Summary Summary     `json:"summary"`
+	Issues  []ScanIssue `json:"issues,omitempty"`
+	Scan    ScanStatus  `json:"scan"`
 }
 
 func (view View) Available(item AccountItem) bool {

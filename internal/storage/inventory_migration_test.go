@@ -37,7 +37,7 @@ func TestInventoryOwnershipMigrationDeduplicatesServerItemsAndPreservesHistory(t
 	}
 	sort.Slice(entries, func(left, right int) bool { return entries[left].Name() < entries[right].Name() })
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".sql") || strings.HasPrefix(entry.Name(), "0014_") {
+		if !strings.HasSuffix(entry.Name(), ".sql") || entry.Name() >= "0014_" {
 			continue
 		}
 		body, err := migrationFiles.ReadFile("migrations/sqlite/" + entry.Name())

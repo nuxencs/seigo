@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,8 +21,10 @@ var (
 	ErrScanInProgress    = errors.New("inventory scan is already in progress")
 )
 
+const maximumConcurrentInventoryReadsPerServer = 2
+
 type Repository interface {
-	ReplaceInventory(context.Context, string, string, []AccountItem) error
+	ReplaceInventorySnapshots(context.Context, []AccountSnapshot) error
 	ListAccountItems(context.Context) ([]AccountItem, error)
 	ListServerItems(context.Context) ([]ServerItem, error)
 	ListManualMatches(context.Context) ([]ManualLink, error)
@@ -31,6 +35,8 @@ type Repository interface {
 	MatchCandidate(context.Context, string) (Candidate, bool, error)
 	ListMatchConflicts(context.Context, int) ([]Candidate, error)
 	LookupAccountItems(context.Context, LookupRequest) ([]AccountItem, error)
+	InventorySummary(context.Context, providers.MediaType) (Summary, error)
+	UpdateAccountPlayback(context.Context, string, string, string, providers.Playback) (bool, error)
 }
 
 type Service struct {
@@ -38,14 +44,19 @@ type Service struct {
 	connections *connections.Service
 	people      *people.Service
 	providers   *providers.Registry
+	logger      *slog.Logger
 	now         func() time.Time
 	scanMu      sync.RWMutex
 	scanStatus  ScanStatus
 	scanIssues  []ScanIssue
 }
 
-func NewService(repository Repository, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry) *Service {
-	return &Service{repository: repository, connections: connectionService, people: peopleService, providers: registry, now: time.Now}
+func NewService(repository Repository, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry, loggers ...*slog.Logger) *Service {
+	var logger *slog.Logger
+	if len(loggers) > 0 {
+		logger = loggers[0]
+	}
+	return &Service{repository: repository, connections: connectionService, people: peopleService, providers: registry, logger: logger, now: time.Now}
 }
 
 func (service *Service) Scan(ctx context.Context) (View, error) {
@@ -85,6 +96,29 @@ func (service *Service) Page(ctx context.Context, request PageRequest) (Page, er
 	return page, nil
 }
 
+func (service *Service) SummaryView(ctx context.Context, mediaType providers.MediaType) (SummaryView, error) {
+	summary, err := service.repository.InventorySummary(ctx, mediaType)
+	if err != nil {
+		return SummaryView{}, err
+	}
+	service.scanMu.RLock()
+	view := SummaryView{
+		Summary: summary,
+		Scan:    service.scanStatus,
+		Issues:  append([]ScanIssue(nil), service.scanIssues...),
+	}
+	service.scanMu.RUnlock()
+	if view.Scan.State == "" {
+		view.Scan.State = "idle"
+		if !summary.LastScanAt.IsZero() {
+			completedAt := summary.LastScanAt
+			view.Scan.State = "completed"
+			view.Scan.CompletedAt = &completedAt
+		}
+	}
+	return view, nil
+}
+
 func (service *Service) Status() ScanStatus {
 	service.scanMu.RLock()
 	defer service.scanMu.RUnlock()
@@ -106,6 +140,64 @@ func (service *Service) Lookup(ctx context.Context, request LookupRequest) ([]Ac
 	return service.repository.LookupAccountItems(ctx, request)
 }
 
+func (service *Service) RefreshPlayback(ctx context.Context, request PlaybackRefreshRequest) (bool, error) {
+	if request.ConnectionID == "" || request.RemoteItemID == "" {
+		return false, nil
+	}
+	connectionList, err := service.connections.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	var selectedConnection *connections.Connection
+	for index := range connectionList {
+		if connectionList[index].ID == request.ConnectionID {
+			selectedConnection = &connectionList[index]
+			break
+		}
+	}
+	if selectedConnection == nil {
+		return false, nil
+	}
+	var selectedAccount *connections.RemoteAccount
+	for index := range selectedConnection.Accounts {
+		account := &selectedConnection.Accounts[index]
+		if request.AccountRemoteID != "" && account.RemoteID == request.AccountRemoteID {
+			selectedAccount = account
+			break
+		}
+	}
+	if selectedAccount == nil && request.AccountName != "" {
+		for index := range selectedConnection.Accounts {
+			account := &selectedConnection.Accounts[index]
+			if !strings.EqualFold(account.Name, request.AccountName) {
+				continue
+			}
+			if selectedAccount != nil {
+				return false, nil
+			}
+			selectedAccount = account
+		}
+	}
+	if selectedAccount == nil {
+		return false, nil
+	}
+	connection, account, endpoint, err := service.connections.InventoryAccess(ctx, selectedAccount.ID)
+	if err != nil {
+		return false, err
+	}
+	reader, err := service.providers.PlaybackReader(connection.Kind)
+	if err != nil {
+		return false, err
+	}
+	playback, found, err := reader.ReadPlayback(ctx, providers.PlaybackReadRequest{
+		Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: request.RemoteItemID,
+	})
+	if err != nil || !found {
+		return false, err
+	}
+	return service.repository.UpdateAccountPlayback(ctx, account.ID, connection.ID, request.RemoteItemID, playback)
+}
+
 func (service *Service) RecentConflicts(ctx context.Context, limit int) ([]Candidate, error) {
 	if limit <= 0 {
 		return []Candidate{}, nil
@@ -125,6 +217,11 @@ func (service *Service) beginScan() bool {
 }
 
 func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr error) {
+	scanStartedAt := time.Now()
+	providerMetrics := providers.NewRequestMetrics()
+	ctx = providers.WithRequestMetrics(ctx, providerMetrics)
+	var providerDuration, persistenceDuration, matchDuration, viewDuration time.Duration
+	var providerItemCount, snapshotCount int
 	defer func() {
 		completedAt := service.now().UTC()
 		service.scanMu.Lock()
@@ -138,6 +235,30 @@ func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr er
 		}
 		service.scanIssues = append([]ScanIssue(nil), view.Issues...)
 		service.scanMu.Unlock()
+		if service.logger != nil {
+			requestMetrics := providerMetrics.Snapshot()
+			arguments := []any{
+				"duration_ms", time.Since(scanStartedAt).Milliseconds(),
+				"provider_read_total_ms", providerDuration.Milliseconds(),
+				"provider_request_total_ms", requestMetrics.RequestDuration.Milliseconds(),
+				"provider_http_wall_ms", requestMetrics.ActiveDuration.Milliseconds(),
+				"provider_requests", requestMetrics.Requests,
+				"provider_response_bytes", requestMetrics.ResponseBytes,
+				"provider_max_concurrent", requestMetrics.MaxConcurrent,
+				"persistence_ms", persistenceDuration.Milliseconds(),
+				"matching_ms", matchDuration.Milliseconds(),
+				"view_ms", viewDuration.Milliseconds(),
+				"provider_items", providerItemCount,
+				"snapshots", snapshotCount,
+				"issues", len(view.Issues),
+			}
+			if scanErr != nil {
+				arguments = append(arguments, "error", scanErr)
+				service.logger.Error("inventory scan failed", arguments...)
+			} else {
+				service.logger.Info("inventory scan completed", arguments...)
+			}
+		}
 	}()
 
 	peopleList, err := service.people.List(ctx)
@@ -148,82 +269,147 @@ func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr er
 	if err != nil {
 		return View{}, fmt.Errorf("list connections for inventory: %w", err)
 	}
-	connectionByID := make(map[string]connections.Connection, len(connectionsList))
-	for _, connection := range connectionsList {
-		connectionByID[connection.ID] = connection
-	}
-
 	now := service.now().UTC()
 	issues := make([]ScanIssue, 0)
+	type mappedAccount struct {
+		personID string
+		account  connections.RemoteAccount
+	}
+	accountsByConnection := make(map[string][]mappedAccount, len(connectionsList))
 	for _, person := range peopleList {
 		for _, mapping := range person.Mappings {
-			connection, ok := connectionByID[mapping.Account.ConnectionID]
-			if !ok {
-				continue
+			accountsByConnection[mapping.Account.ConnectionID] = append(accountsByConnection[mapping.Account.ConnectionID], mappedAccount{
+				personID: person.ID,
+				account:  mapping.Account,
+			})
+		}
+	}
+	for _, connection := range connectionsList {
+		mappedAccounts := accountsByConnection[connection.ID]
+		if len(mappedAccounts) == 0 {
+			continue
+		}
+		reader, err := service.providers.InventoryReader(connection.Kind)
+		if err != nil {
+			for _, mapped := range mappedAccounts {
+				issues = append(issues, ScanIssue{
+					ConnectionID: connection.ID, ConnectionName: connection.Name,
+					AccountID: mapped.account.ID, AccountName: mapped.account.Name, Message: err.Error(),
+				})
 			}
-			_, account, endpoint, err := service.connections.InventoryAccess(ctx, mapping.Account.ID)
+			continue
+		}
+		type accountAccess struct {
+			mappedAccount
+			remote   connections.RemoteAccount
+			endpoint providers.Endpoint
+		}
+		accesses := make([]accountAccess, 0, len(mappedAccounts))
+		for _, mapped := range mappedAccounts {
+			_, account, endpoint, err := service.connections.InventoryAccess(ctx, mapped.account.ID)
 			if err != nil {
 				issues = append(issues, ScanIssue{
 					ConnectionID: connection.ID, ConnectionName: connection.Name,
-					AccountID: mapping.Account.ID, AccountName: mapping.Account.Name,
+					AccountID: mapped.account.ID, AccountName: mapped.account.Name,
 					Message: fmt.Sprintf("prepare %s account: %v", connection.Kind, err),
 				})
 				continue
 			}
-			reader, err := service.providers.InventoryReader(connection.Kind)
-			if err != nil {
-				issues = append(issues, ScanIssue{
-					ConnectionID: connection.ID, ConnectionName: connection.Name,
-					AccountID: account.ID, AccountName: account.Name, Message: err.Error(),
-				})
+			accesses = append(accesses, accountAccess{mappedAccount: mapped, remote: account, endpoint: endpoint})
+		}
+		for _, library := range connection.Libraries {
+			if !library.Enabled || !library.Supported {
 				continue
 			}
-			for _, library := range connection.Libraries {
-				if !library.Enabled || !library.Supported {
-					continue
-				}
-				providerItems, err := reader.ReadInventory(ctx, providers.InventoryRequest{
-					Endpoint: endpoint, AccountRemoteID: account.RemoteID,
-					LibraryRemoteID: library.RemoteID, CollectionType: library.CollectionType,
-				})
-				if err != nil {
+			type accountResult struct {
+				snapshot         AccountSnapshot
+				providerItems    int
+				providerDuration time.Duration
+				err              error
+			}
+			results := make([]accountResult, len(accesses))
+			semaphore := make(chan struct{}, maximumConcurrentInventoryReadsPerServer)
+			var waitGroup sync.WaitGroup
+			for index := range accesses {
+				waitGroup.Add(1)
+				go func() {
+					defer waitGroup.Done()
+					select {
+					case semaphore <- struct{}{}:
+						defer func() { <-semaphore }()
+					case <-ctx.Done():
+						results[index].err = ctx.Err()
+						return
+					}
+					access := accesses[index]
+					requestStartedAt := time.Now()
+					providerItems, err := reader.ReadInventory(ctx, providers.InventoryRequest{
+						Endpoint: access.endpoint, AccountRemoteID: access.remote.RemoteID,
+						LibraryRemoteID: library.RemoteID, CollectionType: library.CollectionType,
+					})
+					results[index].providerDuration = time.Since(requestStartedAt)
+					if err != nil {
+						results[index].err = err
+						return
+					}
+					results[index].providerItems = len(providerItems)
+					items := make([]AccountItem, 0, len(providerItems))
+					for _, item := range providerItems {
+						if item.RemoteID == "" || item.Title == "" {
+							continue
+						}
+						if item.Playback.DurationMS == 0 {
+							item.Playback.DurationMS = item.DurationMS
+						}
+						items = append(items, AccountItem{
+							ID:           id.Derive("source-item", access.remote.ID, item.RemoteID),
+							ServerItemID: id.Derive("server-item", connection.ID, item.RemoteID), PersonID: access.personID,
+							RemoteAccountID: access.remote.ID, LibraryID: library.ID, ConnectionID: connection.ID,
+							ProviderKind: connection.Kind, RemoteID: item.RemoteID, MediaType: item.Type,
+							Title: item.Title, NormalizedTitle: normalizeTitle(item.Title), Year: item.Year,
+							SeriesTitle: item.SeriesTitle, SeasonNumber: item.SeasonNumber, EpisodeNumber: item.EpisodeNumber,
+							DurationMS: item.DurationMS, Path: item.Path, NormalizedPath: normalizePath(item.Path),
+							DirectIDs: item.DirectIDs, SeriesIDs: item.SeriesIDs, Playback: item.Playback, ScannedAt: now,
+						})
+					}
+					results[index].snapshot = AccountSnapshot{AccountID: access.remote.ID, LibraryID: library.ID, Items: items}
+				}()
+			}
+			waitGroup.Wait()
+			snapshots := make([]AccountSnapshot, 0, len(results))
+			for index, result := range results {
+				providerDuration += result.providerDuration
+				providerItemCount += result.providerItems
+				access := accesses[index]
+				if result.err != nil {
 					issues = append(issues, ScanIssue{
 						ConnectionID: connection.ID, ConnectionName: connection.Name,
-						AccountID: account.ID, AccountName: account.Name,
+						AccountID: access.remote.ID, AccountName: access.remote.Name,
 						LibraryID: library.ID, LibraryName: library.Name,
-						Message: fmt.Sprintf("read %s library: %v", connection.Kind, err),
+						Message: fmt.Sprintf("read %s library: %v", connection.Kind, result.err),
 					})
 					continue
 				}
-				items := make([]AccountItem, 0, len(providerItems))
-				for _, item := range providerItems {
-					if item.RemoteID == "" || item.Title == "" {
-						continue
-					}
-					if item.Playback.DurationMS == 0 {
-						item.Playback.DurationMS = item.DurationMS
-					}
-					items = append(items, AccountItem{
-						ID:           id.Derive("source-item", mapping.Account.ID, item.RemoteID),
-						ServerItemID: id.Derive("server-item", connection.ID, item.RemoteID), PersonID: person.ID,
-						RemoteAccountID: mapping.Account.ID, LibraryID: library.ID, ConnectionID: connection.ID,
-						ProviderKind: connection.Kind, RemoteID: item.RemoteID, MediaType: item.Type,
-						Title: item.Title, NormalizedTitle: normalizeTitle(item.Title), Year: item.Year,
-						SeriesTitle: item.SeriesTitle, SeasonNumber: item.SeasonNumber, EpisodeNumber: item.EpisodeNumber,
-						DurationMS: item.DurationMS, Path: item.Path, NormalizedPath: normalizePath(item.Path),
-						DirectIDs: item.DirectIDs, SeriesIDs: item.SeriesIDs, Playback: item.Playback, ScannedAt: now,
-					})
-				}
-				if err := service.repository.ReplaceInventory(ctx, mapping.Account.ID, library.ID, items); err != nil {
+				snapshots = append(snapshots, result.snapshot)
+			}
+			if len(snapshots) > 0 {
+				persistenceStartedAt := time.Now()
+				if err := service.repository.ReplaceInventorySnapshots(ctx, snapshots); err != nil {
 					return View{}, fmt.Errorf("save inventory: %w", err)
 				}
+				persistenceDuration += time.Since(persistenceStartedAt)
+				snapshotCount += len(snapshots)
 			}
 		}
 	}
+	matchStartedAt := time.Now()
 	if err := service.rebuildMatches(ctx); err != nil {
 		return View{}, err
 	}
+	matchDuration = time.Since(matchStartedAt)
+	viewStartedAt := time.Now()
 	view, err = service.repository.InventoryView(ctx)
+	viewDuration = time.Since(viewStartedAt)
 	if err != nil {
 		return View{}, err
 	}
@@ -233,6 +419,10 @@ func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr er
 
 func (service *Service) View(ctx context.Context) (View, error) {
 	return service.repository.InventoryView(ctx)
+}
+
+func (service *Service) Summary(ctx context.Context) (Summary, error) {
+	return service.repository.InventorySummary(ctx, "")
 }
 
 func (service *Service) Approve(ctx context.Context, candidateID string) (View, error) {

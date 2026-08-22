@@ -13,6 +13,7 @@ import {
   type InventoryMediaType,
   type InventoryPageView,
   type InventoryScanStatus,
+  type InventorySummaryView,
   type InventoryView,
   type MatchCandidate,
   type MediaGroup,
@@ -49,7 +50,9 @@ export function MatchesPage() {
     queryKey: ["inventory-scan-state"],
     queryFn: () => Promise.resolve(emptyView.scan),
     enabled: false,
-    initialData: () => queryClient.getQueriesData<InventoryView>({ queryKey: ["inventory"] }).find(([, data]) => data)?.[1]?.scan ?? emptyView.scan,
+    initialData: () => queryClient.getQueryData<InventorySummaryView>(["inventory-summary", mediaType])?.scan
+      ?? queryClient.getQueriesData<InventoryView>({ queryKey: ["inventory"] }).find(([, data]) => data)?.[1]?.scan
+      ?? emptyView.scan,
   });
   const scanStatus = scanState.data;
   const scanRequests = useMutationState({
@@ -65,16 +68,25 @@ export function MatchesPage() {
     },
     refetchInterval: (query) => query.state.data?.scan.state === "running" ? 2_000 : false,
   });
-  const cachedView = queryClient.getQueriesData<InventoryView>({ queryKey: ["inventory"] })
-    .find(([key, data]) => key[2] === mediaType && data)?.[1];
-  const stableSummary = inventory.data?.summary ?? cachedView?.summary;
-  const view = inventory.data ?? { ...emptyView, summary: stableSummary ?? emptyView.summary, scan: scanStatus };
+  const summary = useQuery({
+    queryKey: ["inventory-summary", mediaType],
+    queryFn: ({ signal }) => api.inventorySummary(mediaType, signal),
+    refetchInterval: (query) => query.state.data?.scan.state === "running" ? 2_000 : false,
+  });
+  const stableSummary = summary.data?.summary;
+  const view = {
+    ...(inventory.data ?? emptyView),
+    summary: stableSummary ?? emptyView.summary,
+    issues: summary.data?.issues ?? inventory.data?.issues,
+    scan: summary.data?.scan ?? inventory.data?.scan ?? scanStatus,
+  };
   const scan = useMutation({
     mutationKey: ["inventory-scan"],
     mutationFn: api.scanInventory,
     onSuccess: (status) => {
       queryClient.setQueryData(["inventory-scan-state"], status);
       queryClient.setQueriesData<InventoryView>({ queryKey: ["inventory"] }, (current) => withInventoryScanStatus(current, status));
+      queryClient.setQueriesData<InventorySummaryView>({ queryKey: ["inventory-summary"] }, (current) => current ? { ...current, scan: status } : current);
       pushToast("Library scan and matching started. You can leave this page.", { tone: "info" });
     },
     onError: (error) => pushToast(error.message, { tone: "error" }),
@@ -83,6 +95,7 @@ export function MatchesPage() {
     mutationFn: (candidate: MatchCandidate) => api.approveMatchCandidate(candidate.id),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["inventory"] });
+      await queryClient.invalidateQueries({ queryKey: ["inventory-summary"] });
       pushToast("Match approved.");
     },
     onError: (error) => pushToast(error.message, { tone: "error" }),
@@ -105,6 +118,13 @@ export function MatchesPage() {
   }, [inventory.data, inventory.isFetching, queryClient]);
 
   useEffect(() => {
+    if (summary.isFetching || !summary.data) return;
+    const status = summary.data.scan;
+    queryClient.setQueryData(["inventory-scan-state"], status);
+    queryClient.setQueriesData<InventoryView>({ queryKey: ["inventory"] }, (current) => withInventoryScanStatus(current, status));
+  }, [queryClient, summary.data, summary.isFetching]);
+
+  useEffect(() => {
     if (previousScanState.current === "running" && scanStatus.state === "completed") {
       void navigate({ search: (current) => ({ ...current, page: 1 }), replace: true })
         .then(() => refreshAfterInventoryScan(queryClient));
@@ -120,7 +140,7 @@ export function MatchesPage() {
   const scanRunning = scanStatus.state === "running";
   const scanRequestPending = scanRequests.length > 0;
   const busy = scanRequestPending || scanRunning || approve.isPending;
-  const error = inventory.error?.message || "";
+  const error = inventory.error?.message || summary.error?.message || "";
   const showingCandidates = candidateViews.has(selectedView);
 
   function changeView(nextView: InventoryPageView) { void navigate({ search: (current) => ({ ...current, view: nextView, page: 1 }) }); }
@@ -162,10 +182,10 @@ export function MatchesPage() {
 
       {view.issues?.map((issue) => <div className="message message--warning" key={`${issue.account_id}-${issue.library_id ?? "all"}`}><strong>{issue.connection_name || "Server"} could not be read.</strong> {issue.message}</div>)}
 
-      {!inventory.isPending && mediaType === "all" && view.summary.copies === 0 && <section className="panel empty-panel"><ScanSearch aria-hidden="true" /><div><h2>No media scanned yet</h2><p>Link at least two server users to a person, then scan again.</p><Link to="/people">Open people</Link></div></section>}
-      {!inventory.isPending && mediaType !== "all" && view.summary.copies === 0 && <section className="panel empty-panel"><ScanSearch aria-hidden="true" /><div><h2>No {mediaType === "movie" ? "movies" : "episodes"} found</h2><p>The last scan did not find this media type.</p></div></section>}
+      {!inventory.isPending && !summary.isPending && mediaType === "all" && view.summary.copies === 0 && <section className="panel empty-panel"><ScanSearch aria-hidden="true" /><div><h2>No media scanned yet</h2><p>Link at least two server users to a person, then scan again.</p><Link to="/people">Open people</Link></div></section>}
+      {!inventory.isPending && !summary.isPending && mediaType !== "all" && view.summary.copies === 0 && <section className="panel empty-panel"><ScanSearch aria-hidden="true" /><div><h2>No {mediaType === "movie" ? "movies" : "episodes"} found</h2><p>The last scan did not find this media type.</p></div></section>}
 
-      {showingCandidates && (inventory.isPending || view.summary.copies > 0) && (
+      {showingCandidates && (inventory.isPending || summary.isPending || view.summary.copies > 0) && (
         <section aria-busy={inventory.isFetching} className="panel" aria-labelledby="review-title">
           <div className="panel-heading"><h2 id="review-title">{candidateHeading(selectedView)}</h2><span>{paginationRangeLabel(view.pagination)}</span></div>
           {inventory.isPending ? <LoadingSkeleton count={5} label="Loading matches" variant="review" /> : view.candidates.length === 0 ? (
@@ -175,7 +195,7 @@ export function MatchesPage() {
         </section>
       )}
 
-      {!showingCandidates && (inventory.isPending || view.summary.copies > 0) && (
+      {!showingCandidates && (inventory.isPending || summary.isPending || view.summary.copies > 0) && (
         <section aria-busy={inventory.isFetching} className="panel table-panel" aria-labelledby="items-title">
           <div className="panel-heading"><h2 id="items-title">{itemHeading(selectedView)}</h2><span>{paginationRangeLabel(view.pagination)}</span></div>
           <InventoryResultsTable groups={view.groups} items={view.items} loading={inventory.isPending} mediaType={mediaType} onInspectGroup={setSelectedGroup} onInspectItem={setSelectedItem} view={selectedView} />

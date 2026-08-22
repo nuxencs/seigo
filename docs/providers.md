@@ -24,7 +24,15 @@
 
 ## Webhooks
 
-Create a separate URL for every server in Settings. Treat the full URL as a secret. A valid delivery starts a check, so provider payload format differences cannot bypass the matching and conflict rules.
+Create a separate URL for every server in its server dialog. Treat the full URL as a secret. Playback payloads that identify a known account and item use a targeted state read. This avoids a full catalog scan. Unknown, incomplete, library, and combined events use the full scan path, so provider payload differences cannot bypass matching and conflict rules.
+
+Plex sends the required account and item fields in its standard multipart webhook payload. For Jellyfin or Emby, use this JSON body in the webhook template:
+
+```json
+{"NotificationType":"{{NotificationType}}","UserId":"{{UserId}}","ItemId":"{{ItemId}}","ItemType":"{{ItemType}}"}
+```
+
+Enable playback notifications for the users that seigo maps. Scheduled polling and full reconciliation remain the correctness fallback.
 
 Rotating a URL invalidates the previous URL immediately. Replace it in the provider before relying on the webhook. Polling and scheduled full scans remain active during the change.
 

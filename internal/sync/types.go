@@ -33,7 +33,8 @@ type Plan struct {
 	Status            PlanStatus `json:"status"`
 	CreatedAt         time.Time  `json:"created_at"`
 	AppliedAt         *time.Time `json:"applied_at,omitempty"`
-	Mutations         []Mutation `json:"mutations"`
+	MutationCount     int        `json:"mutation_count"`
+	Mutations         []Mutation `json:"mutations,omitempty"`
 }
 
 type Mutation struct {
@@ -86,6 +87,13 @@ type ReconcileReport struct {
 	Failed    int                   `json:"failed"`
 	Conflicts int                   `json:"conflicts"`
 	Issues    []inventory.ScanIssue `json:"issues,omitempty"`
+}
+
+type PlaybackRefreshHint struct {
+	ConnectionID    string
+	AccountRemoteID string
+	AccountName     string
+	RemoteItemID    string
 }
 
 type View struct {

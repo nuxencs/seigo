@@ -92,7 +92,7 @@ func (adapter *MediaBrowserAdapter) DiscoverLibraries(ctx context.Context, endpo
 }
 
 func (adapter *MediaBrowserAdapter) ReadInventory(ctx context.Context, request InventoryRequest) ([]InventoryItem, error) {
-	const pageSize = 500
+	const pageSize = 1000
 	type item struct {
 		ID                string            `json:"Id"`
 		Type              string            `json:"Type"`
@@ -197,6 +197,36 @@ func (adapter *MediaBrowserAdapter) WritePlaybackState(ctx context.Context, requ
 	default:
 		return fmt.Errorf("unsupported playback status %q", request.Playback.Status)
 	}
+}
+
+func (adapter *MediaBrowserAdapter) ReadPlayback(ctx context.Context, request PlaybackReadRequest) (Playback, bool, error) {
+	var response struct {
+		ID           string `json:"Id"`
+		RunTimeTicks int64  `json:"RunTimeTicks"`
+		UserData     struct {
+			Played                bool   `json:"Played"`
+			PlaybackPositionTicks int64  `json:"PlaybackPositionTicks"`
+			LastPlayedDate        string `json:"LastPlayedDate"`
+		} `json:"UserData"`
+	}
+	requestPath := "/Users/" + url.PathEscape(request.AccountRemoteID) + "/Items/" + url.PathEscape(request.RemoteItemID)
+	if err := adapter.client.getJSON(ctx, request.Endpoint, requestPath, &response); err != nil {
+		return Playback{}, false, err
+	}
+	if response.ID == "" {
+		return Playback{}, false, nil
+	}
+	lastPlayedAt, _ := time.Parse(time.RFC3339Nano, response.UserData.LastPlayedDate)
+	status := PlaybackUnwatched
+	if response.UserData.Played {
+		status = PlaybackWatched
+	} else if response.UserData.PlaybackPositionTicks > 0 {
+		status = PlaybackInProgress
+	}
+	return Playback{
+		Status: status, PositionMS: response.UserData.PlaybackPositionTicks / 10_000,
+		DurationMS: response.RunTimeTicks / 10_000, LastPlayedAt: lastPlayedAt,
+	}, true, nil
 }
 
 func (adapter *MediaBrowserAdapter) ActiveItemIDs(ctx context.Context, request ActiveSessionRequest) (map[string]bool, error) {

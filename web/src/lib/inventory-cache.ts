@@ -3,13 +3,17 @@ import type { InventoryScanStatus, InventoryView } from "./api";
 
 export function refreshAfterMatchConfigurationChange(queryClient: QueryClient) {
   queryClient.removeQueries({ queryKey: ["inventory"] });
-  return queryClient.invalidateQueries({ queryKey: ["overview"] });
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["inventory-summary"] }),
+    queryClient.invalidateQueries({ queryKey: ["overview"] }),
+  ]);
 }
 
 export async function refreshAfterInventoryScan(queryClient: QueryClient) {
   queryClient.removeQueries({ queryKey: ["inventory"], type: "inactive" });
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ["inventory"], refetchType: "active" }),
+    queryClient.invalidateQueries({ queryKey: ["inventory-summary"] }),
     queryClient.invalidateQueries({ queryKey: ["overview"] }),
   ]);
 }

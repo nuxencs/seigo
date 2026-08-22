@@ -61,8 +61,6 @@ make dev
 
 The frontend runs at `http://127.0.0.1:5173` and proxies API requests to the backend at `http://127.0.0.1:7346`. Run `make help` to list the build, test, lint, formatting, and verification targets.
 
-Run `make prototype` and open `http://127.0.0.1:5173/prototype/interactions` to review animated button states, route continuity, and toast stacking. The interaction lab does not require setup or sign-in, and it is available only in development builds.
-
 ```sh
 bun install --frozen-lockfile
 bun run typecheck
@@ -86,7 +84,9 @@ Bun is the repository package manager. Do not replace it with npm, pnpm, or Yarn
 
 Check and full-scan intervals are runtime settings in the UI. Defaults are 30 minutes and 24 hours. The UI enforces safe minimum and maximum values. Problem notifications are off by default and can be sent after 1 to 10 failed checks.
 
-The unauthenticated `GET /api/v1/health/live` endpoint reports process health. `GET /api/v1/health` and `GET /api/v1/health/ready` report database and automatic-sync readiness. Provider webhook endpoints use a separate high-entropy credential generated in Settings.
+The unauthenticated `GET /api/v1/health/live` endpoint reports process health. `GET /api/v1/health` and `GET /api/v1/health/ready` report database and automatic-sync readiness. Provider webhook endpoints use a separate high-entropy credential generated in each server dialog.
+
+SQLite keeps freed pages for later writes. To return that unused space to the file system, stop `seigo`, make a backup, then run `seigo database compact`. Source builds can use `make database-compact`. This maintenance is optional and is not part of normal startup.
 
 ## Administrator guides
 

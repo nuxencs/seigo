@@ -149,6 +149,18 @@ func (store *Store) OpenConflictForCanonical(ctx context.Context, personID, cano
 	return count > 0, nil
 }
 
+func (store *Store) OpenPlaybackConflictCount(ctx context.Context) (int, error) {
+	query, args, err := store.builder.Select("COUNT(*)").From("playback_conflicts").Where(sq.Eq{"status": "open"}).ToSql()
+	if err != nil {
+		return 0, fmt.Errorf("build open playback conflict count: %w", err)
+	}
+	var count int
+	if err := store.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count open playback conflicts: %w", err)
+	}
+	return count, nil
+}
+
 func (store *Store) PlaybackConflict(ctx context.Context, conflictID string) (syncdomain.Conflict, error) {
 	conflicts, err := store.listPlaybackConflicts(ctx, sq.Eq{"playback_conflicts.id": conflictID}, 1)
 	if err != nil {

@@ -85,18 +85,10 @@ func (server *Server) activity(writer http.ResponseWriter, request *http.Request
 }
 
 func (server *Server) activityFeed(request *http.Request, query activityQuery) (activityPage, error) {
-	ctx := request.Context()
-	total := 0
 	if server.store != nil {
-		var err error
-		total, err = server.store.ActivityCount(ctx, query.Kind)
-		if err != nil {
-			return activityPage{}, err
-		}
-		if total == 0 {
-			return paginateActivity(nil, query, 0), nil
-		}
+		return server.storedActivityFeed(request.Context(), query)
 	}
+	ctx := request.Context()
 	fetchLimit := query.Offset + query.Limit + 1
 	includePlayback := query.Kind == "all" || query.Kind == "playback"
 	includeConflicts := query.Kind == "all" || query.Kind == "conflict"
@@ -219,10 +211,149 @@ func (server *Server) activityFeed(request *http.Request, query activityQuery) (
 		}
 		return items[left].At.After(items[right].At)
 	})
-	if server.store == nil {
-		total = len(items)
-	}
+	total := len(items)
 	page := paginateActivity(items, query, total)
+	if err := server.enrichActivityTitles(ctx, &page); err != nil {
+		return activityPage{}, err
+	}
+	return page, nil
+}
+
+func (server *Server) storedActivityFeed(ctx context.Context, query activityQuery) (activityPage, error) {
+	references, total, err := server.store.ActivityPage(ctx, query.Kind, query.Offset, query.Limit)
+	if err != nil {
+		return activityPage{}, err
+	}
+	page := activityPage{
+		Items: []activityItem{},
+		Pagination: activityPagination{
+			Offset: query.Offset, Limit: query.Limit, Total: total,
+			HasMore: query.Offset+len(references) < total,
+		},
+	}
+	if len(references) == 0 {
+		return page, nil
+	}
+
+	candidateIDs := make([]string, 0)
+	observationIDs := make([]string, 0)
+	conflictIDs := make([]string, 0)
+	runIDs := make([]string, 0)
+	for _, reference := range references {
+		switch reference.Source {
+		case "match_conflict":
+			candidateIDs = append(candidateIDs, reference.ID)
+		case "observation":
+			observationIDs = append(observationIDs, reference.ID)
+		case "playback_conflict":
+			conflictIDs = append(conflictIDs, reference.ID)
+		case "run":
+			runIDs = append(runIDs, reference.ID)
+		}
+	}
+	candidates, err := server.store.ActivityMatchCandidates(ctx, candidateIDs)
+	if err != nil {
+		return activityPage{}, err
+	}
+	observations, err := server.store.ActivityObservations(ctx, observationIDs)
+	if err != nil {
+		return activityPage{}, err
+	}
+	conflicts, err := server.store.ActivityPlaybackConflicts(ctx, conflictIDs)
+	if err != nil {
+		return activityPage{}, err
+	}
+	runs, err := server.store.ActivityRuns(ctx, runIDs)
+	if err != nil {
+		return activityPage{}, err
+	}
+
+	personByID := map[string]string{}
+	if (len(observations) > 0 || len(conflicts) > 0) && server.people != nil {
+		peopleList, err := server.people.List(ctx)
+		if err != nil {
+			return activityPage{}, err
+		}
+		personByID = make(map[string]string, len(peopleList))
+		for _, person := range peopleList {
+			personByID[person.ID] = person.Name
+		}
+	}
+	candidateByID := make(map[string]inventory.Candidate, len(candidates))
+	for _, candidate := range candidates {
+		candidateByID[candidate.ID] = candidate
+	}
+	conflictByID := make(map[string]syncdomain.Conflict, len(conflicts))
+	for _, conflict := range conflicts {
+		conflictByID[conflict.ID] = conflict
+	}
+	runByID := make(map[string]automation.Run, len(runs))
+	for _, run := range runs {
+		runByID[run.ID] = run
+	}
+
+	page.Items = make([]activityItem, 0, len(references))
+	for _, reference := range references {
+		switch reference.Source {
+		case "match_conflict":
+			candidate, ok := candidateByID[reference.ID]
+			if !ok || candidate.Left == nil || candidate.Right == nil {
+				continue
+			}
+			title := candidate.Left.Title
+			if candidate.Left.MediaType == "episode" && candidate.Left.SeriesTitle != "" {
+				title = fmt.Sprintf("%s S%02dE%02d", candidate.Left.SeriesTitle, candidate.Left.SeasonNumber, candidate.Left.EpisodeNumber)
+			}
+			page.Items = append(page.Items, activityItem{
+				ID: candidate.ID, Kind: "conflict", State: "blocked", Title: title + " needs a match",
+				Detail: candidate.Reason, At: reference.At,
+			})
+		case "observation":
+			observation, ok := observations[reference.ID]
+			if !ok {
+				continue
+			}
+			verb := "is"
+			state := "observation"
+			if observation.EventKind == "outbound" {
+				verb = "was synced as"
+				state = "write"
+			}
+			suffix := " " + verb + " " + strings.ReplaceAll(string(observation.Playback.Status), "_", " ")
+			page.Items = append(page.Items, activityItem{
+				ID: observation.ID, Kind: "playback", State: state, Title: "Matched media" + suffix,
+				Detail: strings.Join(nonEmptyStrings(personByID[observation.PersonID], string(observation.ProviderKind), observation.Provenance), " · "),
+				At:     reference.At, PersonID: observation.PersonID, sourceID: observation.AccountItemID,
+				canonicalID: observation.CanonicalID, titleSuffix: suffix,
+			})
+		case "playback_conflict":
+			conflict, ok := conflictByID[reference.ID]
+			if !ok {
+				continue
+			}
+			page.Items = append(page.Items, activityItem{
+				ID: conflict.ID, Kind: "conflict", State: "blocked", Title: "Matched media needs a decision",
+				Detail: strings.Join(nonEmptyStrings(personByID[conflict.PersonID], conflict.Reason), " · "),
+				At:     reference.At, PersonID: conflict.PersonID, canonicalID: conflict.CanonicalID,
+				titleSuffix: " needs a decision",
+			})
+		case "run":
+			run, ok := runByID[reference.ID]
+			if !ok {
+				continue
+			}
+			detail := fmt.Sprintf("%s, %s needing attention", activityCount(run.Writes, "change"), activityCount(run.Conflicts, "item"))
+			diagnostic := ""
+			if run.ErrorMessage != "" {
+				detail = "Some servers could not be synchronized. seigo will retry automatically."
+				diagnostic = run.ErrorMessage
+			}
+			page.Items = append(page.Items, activityItem{
+				ID: run.ID, Kind: "run", State: run.State, Title: "Sync check " + strings.ReplaceAll(run.State, "_", " "),
+				Detail: detail, Diagnostic: diagnostic, At: reference.At,
+			})
+		}
+	}
 	if err := server.enrichActivityTitles(ctx, &page); err != nil {
 		return activityPage{}, err
 	}

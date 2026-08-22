@@ -29,6 +29,7 @@ export function OverviewPage() {
         queryClient.invalidateQueries({ queryKey: ["activity"] }),
         queryClient.invalidateQueries({ queryKey: ["automation"] }),
         queryClient.invalidateQueries({ queryKey: ["inventory"] }),
+        queryClient.invalidateQueries({ queryKey: ["inventory-summary"] }),
       ]);
       pushToast("Sync complete.");
     },

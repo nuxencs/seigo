@@ -76,11 +76,14 @@ func (server *Server) ensureWebhook(writer http.ResponseWriter, request *http.Re
 
 func (server *Server) receiveWebhook(writer http.ResponseWriter, request *http.Request) {
 	request.Body = http.MaxBytesReader(writer, request.Body, 1<<20)
-	if _, err := io.Copy(io.Discard, request.Body); err != nil {
+	payload, err := io.ReadAll(request.Body)
+	if err != nil {
 		writeProblem(writer, http.StatusBadRequest, "webhook_too_large", "The webhook payload is invalid or too large.")
 		return
 	}
-	if err := server.automation.AcceptWebhook(request.Context(), chi.URLParam(request, "connectionID"), chi.URLParam(request, "secret")); err != nil {
+	if err := server.automation.AcceptWebhook(
+		request.Context(), chi.URLParam(request, "connectionID"), chi.URLParam(request, "secret"), request.Header.Get("Content-Type"), payload,
+	); err != nil {
 		writeProblem(writer, http.StatusUnauthorized, "webhook_unauthorized", "The webhook credential is invalid.")
 		return
 	}

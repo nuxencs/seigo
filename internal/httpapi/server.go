@@ -96,9 +96,11 @@ func NewServer(dependencies Dependencies, logger *slog.Logger, cookieSecure bool
 		protected.Post("/api/v1/people/{id}/mappings", server.createMapping)
 		protected.Delete("/api/v1/people/{id}/mappings/{mappingID}", server.deleteMapping)
 		protected.Get("/api/v1/inventory", server.inventoryView)
+		protected.Get("/api/v1/inventory/summary", server.inventorySummary)
 		protected.Post("/api/v1/inventory/scan", server.scanInventory)
 		protected.Post("/api/v1/match-candidates/{id}/approve", server.approveMatchCandidate)
 		protected.Get("/api/v1/sync", server.syncView)
+		protected.Get("/api/v1/sync-plans/{id}", server.getSyncPlan)
 		protected.Post("/api/v1/people/{id}/sync-preview", server.previewInitialSync)
 		protected.Post("/api/v1/sync-plans/{id}/apply", server.applySyncPlan)
 		protected.Post("/api/v1/sync/reconcile", server.reconcilePlayback)
@@ -255,18 +257,14 @@ func (server *Server) overview(writer http.ResponseWriter, request *http.Request
 		}
 	}
 	if server.inventory != nil {
-		if view, err := server.inventory.View(request.Context()); err == nil {
-			matchReviewCount = view.Summary.Conflicts + view.Summary.Suggested
+		if summary, err := server.inventory.Summary(request.Context()); err == nil {
+			matchReviewCount = summary.Conflicts + summary.Suggested
 			attentionCount = matchReviewCount
 		}
 	}
 	if server.sync != nil {
-		if view, err := server.sync.View(request.Context()); err == nil {
-			for _, conflict := range view.Conflicts {
-				if conflict.Status == "open" {
-					attentionCount++
-				}
-			}
+		if count, err := server.sync.OpenConflictCount(request.Context()); err == nil {
+			attentionCount += count
 		}
 	}
 	automationStatus := automation.Status{State: "starting", Message: "Waiting for the first check."}

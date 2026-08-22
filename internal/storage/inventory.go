@@ -90,117 +90,110 @@ func (store *Store) finalizeInventoryOwnership(ctx context.Context) error {
 	return nil
 }
 
+const inventoryWriteBatchRows = 50
+
 func (store *Store) ReplaceInventory(ctx context.Context, accountID, libraryID string, items []inventory.AccountItem) error {
+	return store.ReplaceInventorySnapshots(ctx, []inventory.AccountSnapshot{{AccountID: accountID, LibraryID: libraryID, Items: items}})
+}
+
+func (store *Store) ReplaceInventorySnapshots(ctx context.Context, snapshots []inventory.AccountSnapshot) error {
+	if len(snapshots) == 0 {
+		return nil
+	}
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin inventory snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	existingQuery, existingArgs, err := store.builder.Select("account_items.id").From("account_items").
-		Join("server_items ON server_items.id = account_items.server_item_id").
-		Where(sq.Eq{"account_items.remote_account_id": accountID, "server_items.library_id": libraryID}).ToSql()
+	existingServerIDs, err := store.existingServerIDs(ctx, tx, snapshots)
 	if err != nil {
-		return fmt.Errorf("build existing inventory query: %w", err)
+		return err
 	}
-	rows, err := tx.QueryContext(ctx, existingQuery, existingArgs...)
-	if err != nil {
-		return fmt.Errorf("query existing inventory: %w", err)
-	}
-	existing := make(map[string]bool)
-	for rows.Next() {
-		var itemID string
-		if err := rows.Scan(&itemID); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("scan existing inventory: %w", err)
-		}
-		existing[itemID] = true
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("close existing inventory: %w", err)
-	}
-
-	for _, item := range items {
-		if item.Playback.Status == "" {
-			item.Playback.Status = providers.PlaybackUnwatched
-		}
-		if item.ServerItemID == "" {
-			item.ServerItemID = item.ID
-		}
-		delete(existing, item.ID)
-		serverQuery, serverArgs, err := store.builder.Insert("server_items").Columns(
-			"id", "library_id", "connection_id", "provider_kind", "remote_id",
-			"media_type", "title", "normalized_title", "release_year", "series_title", "season_number", "episode_number",
-			"duration_ms", "media_path", "normalized_path", "scanned_at_unix",
-		).Values(
-			item.ServerItemID, item.LibraryID, item.ConnectionID, item.ProviderKind, item.RemoteID,
-			item.MediaType, item.Title, item.NormalizedTitle, item.Year, item.SeriesTitle, item.SeasonNumber, item.EpisodeNumber,
-			item.DurationMS, item.Path, item.NormalizedPath, item.ScannedAt.Unix(),
-		).Suffix(`ON CONFLICT (connection_id, remote_id) DO UPDATE SET
-			library_id = excluded.library_id, provider_kind = excluded.provider_kind, media_type = excluded.media_type, title = excluded.title,
-			normalized_title = excluded.normalized_title, release_year = excluded.release_year,
-			series_title = excluded.series_title, season_number = excluded.season_number,
-			episode_number = excluded.episode_number, duration_ms = excluded.duration_ms,
-			media_path = excluded.media_path, normalized_path = excluded.normalized_path,
-			scanned_at_unix = excluded.scanned_at_unix RETURNING id`).ToSql()
+	serverItems := make(map[string]inventory.AccountItem)
+	accountItems := make([]inventory.AccountItem, 0)
+	staleAccountIDs := make([]string, 0)
+	affectedLibraries := make(map[string]struct{})
+	for snapshotIndex := range snapshots {
+		snapshot := &snapshots[snapshotIndex]
+		affectedLibraries[snapshot.LibraryID] = struct{}{}
+		existingQuery, existingArgs, err := store.builder.Select("account_items.id", "account_items.server_item_id").From("account_items").
+			Join("server_items ON server_items.id = account_items.server_item_id").
+			Where(sq.Eq{"account_items.remote_account_id": snapshot.AccountID, "server_items.library_id": snapshot.LibraryID}).ToSql()
 		if err != nil {
-			return fmt.Errorf("build server item upsert: %w", err)
+			return fmt.Errorf("build existing inventory query: %w", err)
 		}
-		var serverItemID string
-		if err := tx.QueryRowContext(ctx, serverQuery, serverArgs...).Scan(&serverItemID); err != nil {
-			return fmt.Errorf("upsert server item: %w", err)
-		}
-		deleteQuery, deleteArgs, err := store.builder.Delete("server_provider_ids").Where(sq.Eq{"server_item_id": serverItemID}).ToSql()
+		rows, err := tx.QueryContext(ctx, existingQuery, existingArgs...)
 		if err != nil {
-			return fmt.Errorf("build server IDs delete: %w", err)
+			return fmt.Errorf("query existing inventory: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, deleteQuery, deleteArgs...); err != nil {
-			return fmt.Errorf("delete server IDs: %w", err)
+		existingByID := make(map[string]struct{})
+		existingByServerID := make(map[string]string)
+		for rows.Next() {
+			var itemID, serverItemID string
+			if err := rows.Scan(&itemID, &serverItemID); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("scan existing inventory: %w", err)
+			}
+			existingByID[itemID] = struct{}{}
+			existingByServerID[serverItemID] = itemID
 		}
-		for _, scoped := range []struct {
-			scope string
-			ids   []providers.ProviderID
-		}{{"direct", item.DirectIDs}, {"series", item.SeriesIDs}} {
-			for _, providerID := range scoped.ids {
-				idQuery, idArgs, err := store.builder.Insert("server_provider_ids").
-					Columns("server_item_id", "identity_scope", "namespace", "value").
-					Values(serverItemID, scoped.scope, providerID.Namespace, providerID.Value).
-					Suffix("ON CONFLICT (server_item_id, identity_scope, namespace, value) DO NOTHING").ToSql()
-				if err != nil {
-					return fmt.Errorf("build source ID insert: %w", err)
-				}
-				if _, err := tx.ExecContext(ctx, idQuery, idArgs...); err != nil {
-					return fmt.Errorf("insert server ID: %w", err)
-				}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("close existing inventory: %w", err)
+		}
+		for itemIndex := range snapshot.Items {
+			item := snapshot.Items[itemIndex]
+			if item.Playback.Status == "" {
+				item.Playback.Status = providers.PlaybackUnwatched
+			}
+			if item.ServerItemID == "" {
+				item.ServerItemID = item.ID
+			}
+			if existingID := existingServerIDs[item.ConnectionID+"\x00"+item.RemoteID]; existingID != "" {
+				item.ServerItemID = existingID
+			}
+			if existingID := existingByServerID[item.ServerItemID]; existingID != "" {
+				item.ID = existingID
+			}
+			delete(existingByID, item.ID)
+			accountItems = append(accountItems, item)
+			if current, exists := serverItems[item.ServerItemID]; exists {
+				current.DirectIDs = mergeProviderIDs(current.DirectIDs, item.DirectIDs)
+				current.SeriesIDs = mergeProviderIDs(current.SeriesIDs, item.SeriesIDs)
+				serverItems[item.ServerItemID] = current
+			} else {
+				serverItems[item.ServerItemID] = item
 			}
 		}
-		accountQuery, accountArgs, err := store.builder.Insert("account_items").Columns(
-			"id", "server_item_id", "remote_account_id", "scanned_at_unix",
-			"playback_status", "playback_position_ms", "last_played_at_unix",
-		).Values(
-			item.ID, serverItemID, item.RemoteAccountID, item.ScannedAt.Unix(),
-			item.Playback.Status, item.Playback.PositionMS, nullableTimeUnix(item.Playback.LastPlayedAt),
-		).Suffix(`ON CONFLICT (remote_account_id, server_item_id) DO UPDATE SET
-			scanned_at_unix = excluded.scanned_at_unix, playback_status = excluded.playback_status,
-			playback_position_ms = excluded.playback_position_ms, last_played_at_unix = excluded.last_played_at_unix`).ToSql()
-		if err != nil {
-			return fmt.Errorf("build account item upsert: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, accountQuery, accountArgs...); err != nil {
-			return fmt.Errorf("upsert account item: %w", err)
+		for staleID := range existingByID {
+			staleAccountIDs = append(staleAccountIDs, staleID)
 		}
 	}
-	for staleID := range existing {
-		query, args, err := store.builder.Delete("account_items").Where(sq.Eq{"id": staleID}).ToSql()
-		if err != nil {
-			return fmt.Errorf("build stale account item delete: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return fmt.Errorf("delete stale account item: %w", err)
-		}
+
+	orderedServerItems := make([]inventory.AccountItem, 0, len(serverItems))
+	for _, item := range serverItems {
+		orderedServerItems = append(orderedServerItems, item)
 	}
-	pruneQuery, pruneArgs, err := store.builder.Delete("server_items").
-		Where(sq.Eq{"library_id": libraryID}).
+	sort.Slice(orderedServerItems, func(left, right int) bool {
+		return orderedServerItems[left].ServerItemID < orderedServerItems[right].ServerItemID
+	})
+	if err := store.upsertServerItems(ctx, tx, orderedServerItems); err != nil {
+		return err
+	}
+	if err := store.syncServerProviderIDs(ctx, tx, orderedServerItems); err != nil {
+		return err
+	}
+	if err := store.upsertAccountItems(ctx, tx, accountItems); err != nil {
+		return err
+	}
+	if err := store.deleteRowsByIDs(ctx, tx, "account_items", "id", staleAccountIDs); err != nil {
+		return fmt.Errorf("delete stale account items: %w", err)
+	}
+	libraryIDs := make([]string, 0, len(affectedLibraries))
+	for libraryID := range affectedLibraries {
+		libraryIDs = append(libraryIDs, libraryID)
+	}
+	pruneQuery, pruneArgs, err := store.builder.Delete("server_items").Where(sq.Eq{"library_id": libraryIDs}).
 		Where("NOT EXISTS (SELECT 1 FROM account_items WHERE account_items.server_item_id = server_items.id)").ToSql()
 	if err != nil {
 		return fmt.Errorf("build unreferenced server item cleanup: %w", err)
@@ -212,6 +205,233 @@ func (store *Store) ReplaceInventory(ctx context.Context, accountID, libraryID s
 		return fmt.Errorf("commit inventory snapshot: %w", err)
 	}
 	return nil
+}
+
+func (store *Store) existingServerIDs(ctx context.Context, tx *sql.Tx, snapshots []inventory.AccountSnapshot) (map[string]string, error) {
+	remoteIDsByConnection := make(map[string]map[string]struct{})
+	for _, snapshot := range snapshots {
+		for _, item := range snapshot.Items {
+			if item.ConnectionID == "" || item.RemoteID == "" {
+				continue
+			}
+			if remoteIDsByConnection[item.ConnectionID] == nil {
+				remoteIDsByConnection[item.ConnectionID] = make(map[string]struct{})
+			}
+			remoteIDsByConnection[item.ConnectionID][item.RemoteID] = struct{}{}
+		}
+	}
+	result := make(map[string]string)
+	for connectionID, remoteIDSet := range remoteIDsByConnection {
+		remoteIDs := make([]string, 0, len(remoteIDSet))
+		for remoteID := range remoteIDSet {
+			remoteIDs = append(remoteIDs, remoteID)
+		}
+		for start := 0; start < len(remoteIDs); start += 500 {
+			end := min(start+500, len(remoteIDs))
+			query, args, err := store.builder.Select("id", "remote_id").From("server_items").
+				Where(sq.Eq{"connection_id": connectionID, "remote_id": remoteIDs[start:end]}).ToSql()
+			if err != nil {
+				return nil, fmt.Errorf("build existing server item IDs query: %w", err)
+			}
+			rows, err := tx.QueryContext(ctx, query, args...)
+			if err != nil {
+				return nil, fmt.Errorf("query existing server item IDs: %w", err)
+			}
+			for rows.Next() {
+				var serverItemID, remoteID string
+				if err := rows.Scan(&serverItemID, &remoteID); err != nil {
+					_ = rows.Close()
+					return nil, fmt.Errorf("scan existing server item ID: %w", err)
+				}
+				result[connectionID+"\x00"+remoteID] = serverItemID
+			}
+			if err := rows.Close(); err != nil {
+				return nil, fmt.Errorf("close existing server item IDs: %w", err)
+			}
+		}
+	}
+	return result, nil
+}
+
+func (store *Store) upsertServerItems(ctx context.Context, tx *sql.Tx, items []inventory.AccountItem) error {
+	for start := 0; start < len(items); start += inventoryWriteBatchRows {
+		end := min(start+inventoryWriteBatchRows, len(items))
+		builder := store.builder.Insert("server_items").Columns(
+			"id", "library_id", "connection_id", "provider_kind", "remote_id", "media_type", "title", "normalized_title",
+			"release_year", "series_title", "season_number", "episode_number", "duration_ms", "media_path", "normalized_path", "scanned_at_unix",
+		)
+		for _, item := range items[start:end] {
+			builder = builder.Values(
+				item.ServerItemID, item.LibraryID, item.ConnectionID, item.ProviderKind, item.RemoteID, item.MediaType,
+				item.Title, item.NormalizedTitle, item.Year, item.SeriesTitle, item.SeasonNumber, item.EpisodeNumber,
+				item.DurationMS, item.Path, item.NormalizedPath, item.ScannedAt.Unix(),
+			)
+		}
+		query, args, err := builder.Suffix(`ON CONFLICT (connection_id, remote_id) DO UPDATE SET
+			library_id = excluded.library_id, provider_kind = excluded.provider_kind, media_type = excluded.media_type,
+			title = excluded.title, normalized_title = excluded.normalized_title, release_year = excluded.release_year,
+			series_title = excluded.series_title, season_number = excluded.season_number,
+			episode_number = excluded.episode_number, duration_ms = excluded.duration_ms,
+			media_path = excluded.media_path, normalized_path = excluded.normalized_path,
+			scanned_at_unix = excluded.scanned_at_unix`).ToSql()
+		if err != nil {
+			return fmt.Errorf("build server item batch: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("upsert server item batch: %w", err)
+		}
+	}
+	return nil
+}
+
+type providerIDRow struct {
+	serverItemID string
+	scope        string
+	namespace    string
+	value        string
+}
+
+func (row providerIDRow) key() string {
+	return strings.Join([]string{row.serverItemID, row.scope, row.namespace, row.value}, "\x00")
+}
+
+func (store *Store) syncServerProviderIDs(ctx context.Context, tx *sql.Tx, items []inventory.AccountItem) error {
+	desired := make(map[string]providerIDRow)
+	serverItemIDs := make([]string, 0, len(items))
+	for _, item := range items {
+		serverItemIDs = append(serverItemIDs, item.ServerItemID)
+		for _, scoped := range []struct {
+			scope string
+			ids   []providers.ProviderID
+		}{{"direct", item.DirectIDs}, {"series", item.SeriesIDs}} {
+			for _, providerID := range scoped.ids {
+				row := providerIDRow{serverItemID: item.ServerItemID, scope: scoped.scope, namespace: providerID.Namespace, value: providerID.Value}
+				desired[row.key()] = row
+			}
+		}
+	}
+	existing := make(map[string]providerIDRow)
+	for start := 0; start < len(serverItemIDs); start += 500 {
+		end := min(start+500, len(serverItemIDs))
+		query, args, err := store.builder.Select("server_item_id", "identity_scope", "namespace", "value").
+			From("server_provider_ids").Where(sq.Eq{"server_item_id": serverItemIDs[start:end]}).ToSql()
+		if err != nil {
+			return fmt.Errorf("build existing server IDs query: %w", err)
+		}
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("query existing server IDs: %w", err)
+		}
+		for rows.Next() {
+			var row providerIDRow
+			if err := rows.Scan(&row.serverItemID, &row.scope, &row.namespace, &row.value); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("scan existing server ID: %w", err)
+			}
+			existing[row.key()] = row
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("close existing server IDs: %w", err)
+		}
+	}
+	toInsert := make([]providerIDRow, 0)
+	for key, row := range desired {
+		if _, exists := existing[key]; !exists {
+			toInsert = append(toInsert, row)
+		}
+	}
+	toDelete := make([]providerIDRow, 0)
+	for key, row := range existing {
+		if _, wanted := desired[key]; !wanted {
+			toDelete = append(toDelete, row)
+		}
+	}
+	for start := 0; start < len(toInsert); start += 200 {
+		end := min(start+200, len(toInsert))
+		builder := store.builder.Insert("server_provider_ids").Columns("server_item_id", "identity_scope", "namespace", "value")
+		for _, row := range toInsert[start:end] {
+			builder = builder.Values(row.serverItemID, row.scope, row.namespace, row.value)
+		}
+		query, args, err := builder.Suffix("ON CONFLICT (server_item_id, identity_scope, namespace, value) DO NOTHING").ToSql()
+		if err != nil {
+			return fmt.Errorf("build server IDs batch: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("insert server IDs batch: %w", err)
+		}
+	}
+	for start := 0; start < len(toDelete); start += 100 {
+		end := min(start+100, len(toDelete))
+		conditions := make(sq.Or, 0, end-start)
+		for _, row := range toDelete[start:end] {
+			conditions = append(conditions, sq.Eq{
+				"server_item_id": row.serverItemID, "identity_scope": row.scope, "namespace": row.namespace, "value": row.value,
+			})
+		}
+		query, args, err := store.builder.Delete("server_provider_ids").Where(conditions).ToSql()
+		if err != nil {
+			return fmt.Errorf("build stale server IDs delete: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("delete stale server IDs: %w", err)
+		}
+	}
+	return nil
+}
+
+func (store *Store) upsertAccountItems(ctx context.Context, tx *sql.Tx, items []inventory.AccountItem) error {
+	for start := 0; start < len(items); start += 100 {
+		end := min(start+100, len(items))
+		builder := store.builder.Insert("account_items").Columns(
+			"id", "server_item_id", "remote_account_id", "scanned_at_unix", "playback_status", "playback_position_ms", "last_played_at_unix",
+		)
+		for _, item := range items[start:end] {
+			builder = builder.Values(
+				item.ID, item.ServerItemID, item.RemoteAccountID, item.ScannedAt.Unix(),
+				item.Playback.Status, item.Playback.PositionMS, nullableTimeUnix(item.Playback.LastPlayedAt),
+			)
+		}
+		query, args, err := builder.Suffix(`ON CONFLICT (remote_account_id, server_item_id) DO UPDATE SET
+			scanned_at_unix = excluded.scanned_at_unix, playback_status = excluded.playback_status,
+			playback_position_ms = excluded.playback_position_ms, last_played_at_unix = excluded.last_played_at_unix`).ToSql()
+		if err != nil {
+			return fmt.Errorf("build account item batch: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("upsert account item batch: %w", err)
+		}
+	}
+	return nil
+}
+
+func (store *Store) deleteRowsByIDs(ctx context.Context, tx *sql.Tx, table, column string, ids []string) error {
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		query, args, err := store.builder.Delete(table).Where(sq.Eq{column: ids[start:end]}).ToSql()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mergeProviderIDs(left, right []providers.ProviderID) []providers.ProviderID {
+	seen := make(map[string]struct{}, len(left)+len(right))
+	merged := make([]providers.ProviderID, 0, len(left)+len(right))
+	for _, values := range [][]providers.ProviderID{left, right} {
+		for _, value := range values {
+			key := value.Namespace + "\x00" + value.Value
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			merged = append(merged, value)
+		}
+	}
+	return merged
 }
 
 func (store *Store) ListAccountItems(ctx context.Context) ([]inventory.AccountItem, error) {
@@ -417,9 +637,13 @@ func (store *Store) listServerItems(ctx context.Context, builder sq.SelectBuilde
 
 func (store *Store) InventoryPage(ctx context.Context, request inventory.PageRequest) (inventory.Page, error) {
 	request = request.Normalize()
-	summary, err := store.inventorySummary(ctx, request.MediaType)
-	if err != nil {
-		return inventory.Page{}, err
+	summary := inventory.Summary{}
+	var err error
+	if !request.SkipSummary {
+		summary, err = store.inventorySummary(ctx, request.MediaType)
+		if err != nil {
+			return inventory.Page{}, err
+		}
 	}
 	items := []inventory.ServerItem{}
 	groups := []inventory.MediaGroup{}
@@ -591,6 +815,38 @@ func (store *Store) LookupAccountItems(ctx context.Context, request inventory.Lo
 	return items, nil
 }
 
+func (store *Store) UpdateAccountPlayback(
+	ctx context.Context,
+	accountID string,
+	connectionID string,
+	remoteItemID string,
+	playback providers.Playback,
+) (bool, error) {
+	serverQuery, serverArgs, err := store.builder.Select("id").From("server_items").
+		Where(sq.Eq{"connection_id": connectionID, "remote_id": remoteItemID}).ToSql()
+	if err != nil {
+		return false, fmt.Errorf("build playback server item query: %w", err)
+	}
+	query, args, err := store.builder.Update("account_items").
+		Set("playback_status", playback.Status).
+		Set("playback_position_ms", playback.PositionMS).
+		Set("last_played_at_unix", nullableTimeUnix(playback.LastPlayedAt)).
+		Where(sq.Eq{"remote_account_id": accountID}).
+		Where(sq.Expr("server_item_id IN ("+serverQuery+")", serverArgs...)).ToSql()
+	if err != nil {
+		return false, fmt.Errorf("build account playback update: %w", err)
+	}
+	result, err := store.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return false, fmt.Errorf("update account playback: %w", err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count updated account playback rows: %w", err)
+	}
+	return updated > 0, nil
+}
+
 func uniqueStrings(values []string) []string {
 	seen := make(map[string]struct{}, len(values))
 	result := make([]string, 0, len(values))
@@ -652,6 +908,10 @@ func (store *Store) inventorySummary(ctx context.Context, mediaType providers.Me
 		summary.LastScanAt = time.Unix(lastScanAt, 0).UTC()
 	}
 	return summary, nil
+}
+
+func (store *Store) InventorySummary(ctx context.Context, mediaType providers.MediaType) (inventory.Summary, error) {
+	return store.inventorySummary(ctx, mediaType)
 }
 
 func (store *Store) ListMatchConflicts(ctx context.Context, limit int) ([]inventory.Candidate, error) {
@@ -808,38 +1068,96 @@ func (store *Store) ReplaceMatchResults(ctx context.Context, result inventory.Ma
 		return fmt.Errorf("begin match results: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, "DELETE FROM match_candidates"); err != nil {
-		return fmt.Errorf("clear match candidates: %w", err)
+	existingDecisionIDs, err := queryStringSet(ctx, tx, "SELECT server_item_id FROM source_matches")
+	if err != nil {
+		return fmt.Errorf("query existing source matches: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM source_matches"); err != nil {
-		return fmt.Errorf("clear source matches: %w", err)
-	}
-	for _, decision := range result.Decisions {
-		query, args, err := store.builder.Insert("source_matches").
-			Columns("server_item_id", "canonical_id", "status", "reason").
-			Values(decision.ServerItemID, decision.CanonicalID, decision.Status, decision.Reason).ToSql()
+	for start := 0; start < len(result.Decisions); start += 200 {
+		end := min(start+200, len(result.Decisions))
+		builder := store.builder.Insert("source_matches").Columns("server_item_id", "canonical_id", "status", "reason")
+		for _, decision := range result.Decisions[start:end] {
+			builder = builder.Values(decision.ServerItemID, decision.CanonicalID, decision.Status, decision.Reason)
+			delete(existingDecisionIDs, decision.ServerItemID)
+		}
+		query, args, err := builder.Suffix(`ON CONFLICT (server_item_id) DO UPDATE SET
+			canonical_id = excluded.canonical_id, status = excluded.status, reason = excluded.reason
+			WHERE source_matches.canonical_id <> excluded.canonical_id
+			   OR source_matches.status <> excluded.status
+			   OR source_matches.reason <> excluded.reason`).ToSql()
 		if err != nil {
-			return fmt.Errorf("build source match insert: %w", err)
+			return fmt.Errorf("build source match batch: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return fmt.Errorf("insert source match: %w", err)
+			return fmt.Errorf("upsert source match batch: %w", err)
 		}
 	}
-	for _, candidate := range result.Candidates {
-		query, args, err := store.builder.Insert("match_candidates").Columns(
+	staleDecisionIDs := setStrings(existingDecisionIDs)
+	if err := store.deleteRowsByIDs(ctx, tx, "source_matches", "server_item_id", staleDecisionIDs); err != nil {
+		return fmt.Errorf("delete stale source matches: %w", err)
+	}
+
+	existingCandidateIDs, err := queryStringSet(ctx, tx, "SELECT id FROM match_candidates")
+	if err != nil {
+		return fmt.Errorf("query existing match candidates: %w", err)
+	}
+	for start := 0; start < len(result.Candidates); start += 100 {
+		end := min(start+100, len(result.Candidates))
+		builder := store.builder.Insert("match_candidates").Columns(
 			"id", "left_server_item_id", "right_server_item_id", "status", "reason", "evidence",
-		).Values(candidate.ID, candidate.LeftID, candidate.RightID, candidate.Status, candidate.Reason, candidate.Evidence).ToSql()
+		)
+		for _, candidate := range result.Candidates[start:end] {
+			builder = builder.Values(candidate.ID, candidate.LeftID, candidate.RightID, candidate.Status, candidate.Reason, candidate.Evidence)
+			delete(existingCandidateIDs, candidate.ID)
+		}
+		query, args, err := builder.Suffix(`ON CONFLICT (id) DO UPDATE SET
+			left_server_item_id = excluded.left_server_item_id,
+			right_server_item_id = excluded.right_server_item_id,
+			status = excluded.status, reason = excluded.reason, evidence = excluded.evidence
+			WHERE match_candidates.left_server_item_id <> excluded.left_server_item_id
+			   OR match_candidates.right_server_item_id <> excluded.right_server_item_id
+			   OR match_candidates.status <> excluded.status
+			   OR match_candidates.reason <> excluded.reason
+			   OR match_candidates.evidence <> excluded.evidence`).ToSql()
 		if err != nil {
-			return fmt.Errorf("build match candidate insert: %w", err)
+			return fmt.Errorf("build match candidate batch: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return fmt.Errorf("insert match candidate: %w", err)
+			return fmt.Errorf("upsert match candidate batch: %w", err)
 		}
+	}
+	staleCandidateIDs := setStrings(existingCandidateIDs)
+	if err := store.deleteRowsByIDs(ctx, tx, "match_candidates", "id", staleCandidateIDs); err != nil {
+		return fmt.Errorf("delete stale match candidates: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit match results: %w", err)
 	}
 	return nil
+}
+
+func queryStringSet(ctx context.Context, tx *sql.Tx, query string) (map[string]struct{}, error) {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]struct{})
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		result[value] = struct{}{}
+	}
+	return result, rows.Err()
+}
+
+func setStrings(values map[string]struct{}) []string {
+	result := make([]string, 0, len(values))
+	for value := range values {
+		result = append(result, value)
+	}
+	return result
 }
 
 func (store *Store) CreateManualMatch(ctx context.Context, leftID, rightID string, createdAt time.Time) error {

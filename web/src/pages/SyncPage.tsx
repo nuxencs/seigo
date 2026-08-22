@@ -40,7 +40,12 @@ export function SyncPage() {
   ]);
   const preview = useMutation({
     mutationFn: () => api.previewInitialSync(personID, startingAccountID),
-    onSuccess: (plan) => { setActivePlan(plan); pushToast(`${plan.mutations.length} changes are ready to review. Nothing has been changed yet.`, { tone: "info" }); },
+    onSuccess: (plan) => { setActivePlan(plan); pushToast(`${plan.mutation_count} changes are ready to review. Nothing has been changed yet.`, { tone: "info" }); },
+    onError: (error) => pushToast(error.message, { tone: "error" }),
+  });
+  const loadPlan = useMutation({
+    mutationFn: (planID: string) => api.syncPlan(planID),
+    onSuccess: (plan) => setActivePlan(plan),
     onError: (error) => pushToast(error.message, { tone: "error" }),
   });
   const apply = useMutation({
@@ -53,8 +58,9 @@ export function SyncPage() {
     onSuccess: async (report) => { pushToast(`Choice saved. ${report.writes} changes made.`); await refresh(); },
     onError: (error) => pushToast(error.message, { tone: "error" }),
   });
-  const busy = preview.isPending || apply.isPending || resolve.isPending;
+  const busy = preview.isPending || loadPlan.isPending || apply.isPending || resolve.isPending;
   const error = peopleQuery.error?.message || syncQuery.error?.message || "";
+  const activeMutations = activePlan?.mutations ?? [];
 
   function selectPerson(nextID: string) {
     setPersonID(nextID);
@@ -85,8 +91,8 @@ export function SyncPage() {
         {activePlan && (
           <section className="panel table-panel" aria-labelledby="preview-title">
             <div className="panel-heading"><h2 id="preview-title">Changes to apply</h2><span className={`state-tag state-tag--${activePlan.status}`}>{activePlan.status}</span></div>
-            {activePlan.mutations.length === 0 ? <div className="empty-panel"><CheckCircle2 aria-hidden="true" /><div><h2>Nothing needs to change</h2><p>Apply the empty plan to turn on automatic sync.</p></div></div> : (
-              <div className="table-scroll"><table className="data-table"><thead><tr><th>Title</th><th>Server</th><th>Current</th><th>New</th><th>Status</th></tr></thead><tbody>{activePlan.mutations.map((mutation) => <tr key={mutation.id}><td><button className="detail-trigger detail-trigger--strong" onClick={() => setSelectedItem(mutation.destination)} type="button">{displayMutationTitle(mutation.destination)}</button></td><td>{mutation.destination.connection_name}<small>{mutation.destination.account_name}</small></td><td><PlaybackValue status={mutation.from.status} position={mutation.from.position_ms} /></td><td><PlaybackValue status={mutation.to.status} position={mutation.to.position_ms} /></td><td><span className={`state-tag state-tag--${mutation.state}`}>{mutation.state}</span>{mutation.error_message && <small>{mutation.error_message}</small>}</td></tr>)}</tbody></table></div>
+            {activeMutations.length === 0 ? <div className="empty-panel"><CheckCircle2 aria-hidden="true" /><div><h2>Nothing needs to change</h2><p>Apply the empty plan to turn on automatic sync.</p></div></div> : (
+              <div className="table-scroll"><table className="data-table"><thead><tr><th>Title</th><th>Server</th><th>Current</th><th>New</th><th>Status</th></tr></thead><tbody>{activeMutations.map((mutation) => <tr key={mutation.id}><td><button className="detail-trigger detail-trigger--strong" onClick={() => setSelectedItem(mutation.destination)} type="button">{displayMutationTitle(mutation.destination)}</button></td><td>{mutation.destination.connection_name}<small>{mutation.destination.account_name}</small></td><td><PlaybackValue status={mutation.from.status} position={mutation.from.position_ms} /></td><td><PlaybackValue status={mutation.to.status} position={mutation.to.position_ms} /></td><td><span className={`state-tag state-tag--${mutation.state}`}>{mutation.state}</span>{mutation.error_message && <small>{mutation.error_message}</small>}</td></tr>)}</tbody></table></div>
             )}
             {activePlan.status !== "applied" && <footer className="panel-footer"><p>This applies only the listed changes. Successful changes will not repeat.</p><button className="button button--primary" disabled={busy} onClick={() => apply.mutate(activePlan.id)} type="button">Apply initial sync</button></footer>}
           </section>
@@ -100,7 +106,7 @@ export function SyncPage() {
         )}
 
         {view.plans.length > 0 && (
-          <section className="panel table-panel" aria-labelledby="history-title"><div className="panel-heading"><h2 id="history-title">Previous initial syncs</h2></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Person</th><th>Starting server</th><th>Changes</th><th>Status</th><th>Time</th></tr></thead><tbody>{view.plans.map((plan) => <tr key={plan.id} onClick={() => setActivePlan(plan)}><td>{plan.person_name}</td><td>{plan.baseline_name}</td><td>{plan.mutations.length}</td><td><span className={`state-tag state-tag--${plan.status}`}>{plan.status}</span></td><td>{new Date(plan.created_at).toLocaleString()}</td></tr>)}</tbody></table></div></section>
+          <section className="panel table-panel" aria-labelledby="history-title"><div className="panel-heading"><h2 id="history-title">Previous initial syncs</h2></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Person</th><th>Starting server</th><th>Changes</th><th>Status</th><th>Time</th></tr></thead><tbody>{view.plans.map((plan) => <tr key={plan.id} onClick={() => loadPlan.mutate(plan.id)}><td>{plan.person_name}</td><td>{plan.baseline_name}</td><td>{plan.mutation_count}</td><td><span className={`state-tag state-tag--${plan.status}`}>{plan.status}</span></td><td>{new Date(plan.created_at).toLocaleString()}</td></tr>)}</tbody></table></div></section>
         )}
         <MatchDetailDialog candidate={null} item={selectedItem} onClose={() => setSelectedItem(null)} />
     </MotionPage>

@@ -73,6 +73,7 @@ func (store *Store) SyncPlan(ctx context.Context, planID string) (syncdomain.Pla
 	query, args, err := store.builder.Select(
 		"sync_plans.id", "sync_plans.person_id", "people.name", "sync_plans.baseline_account_id", "remote_accounts.name",
 		"sync_plans.status", "sync_plans.created_at_unix", "sync_plans.applied_at_unix",
+		"(SELECT COUNT(*) FROM sync_mutations WHERE sync_mutations.plan_id = sync_plans.id)",
 	).From("sync_plans").Join("people ON people.id = sync_plans.person_id").
 		Join("remote_accounts ON remote_accounts.id = sync_plans.baseline_account_id").Where(sq.Eq{"sync_plans.id": planID}).ToSql()
 	if err != nil {
@@ -147,6 +148,7 @@ func (store *Store) SyncView(ctx context.Context) (syncdomain.View, error) {
 	query, args, err := store.builder.Select(
 		"sync_plans.id", "sync_plans.person_id", "people.name", "sync_plans.baseline_account_id", "remote_accounts.name",
 		"sync_plans.status", "sync_plans.created_at_unix", "sync_plans.applied_at_unix",
+		"(SELECT COUNT(*) FROM sync_mutations WHERE sync_mutations.plan_id = sync_plans.id)",
 	).From("sync_plans").Join("people ON people.id = sync_plans.person_id").
 		Join("remote_accounts ON remote_accounts.id = sync_plans.baseline_account_id").
 		OrderBy("sync_plans.created_at_unix DESC", "sync_plans.id DESC").Limit(20).ToSql()
@@ -168,13 +170,6 @@ func (store *Store) SyncView(ctx context.Context) (syncdomain.View, error) {
 	}
 	if err := rows.Close(); err != nil {
 		return syncdomain.View{}, fmt.Errorf("close sync plans: %w", err)
-	}
-	planPointers := make([]*syncdomain.Plan, 0, len(plans))
-	for index := range plans {
-		planPointers = append(planPointers, &plans[index])
-	}
-	if err := store.attachMutations(ctx, planPointers); err != nil {
-		return syncdomain.View{}, err
 	}
 	observations, err := store.listObservations(ctx, 100)
 	if err != nil {
@@ -262,7 +257,11 @@ func (store *Store) attachMutations(ctx context.Context, plans []*syncdomain.Pla
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("close sync mutations: %w", err)
 	}
-	items, err := store.ListAccountItems(ctx)
+	itemIDs := make([]string, 0, len(pending))
+	for _, entry := range pending {
+		itemIDs = append(itemIDs, entry.itemID)
+	}
+	items, err := store.LookupAccountItems(ctx, inventory.LookupRequest{SourceIDs: itemIDs})
 	if err != nil {
 		return err
 	}
@@ -286,7 +285,7 @@ func scanSyncPlan(row scanner) (syncdomain.Plan, error) {
 	var appliedAt sql.NullInt64
 	if err := row.Scan(
 		&plan.ID, &plan.PersonID, &plan.PersonName, &plan.BaselineAccountID, &plan.BaselineName,
-		&status, &createdAt, &appliedAt,
+		&status, &createdAt, &appliedAt, &plan.MutationCount,
 	); err != nil {
 		return syncdomain.Plan{}, err
 	}

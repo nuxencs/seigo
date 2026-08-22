@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
@@ -43,6 +45,15 @@ type Reconciler interface {
 	Reconcile(context.Context) (syncdomain.ReconcileReport, error)
 }
 
+type webhookReconciler interface {
+	ReconcileWebhook(context.Context, syncdomain.PlaybackRefreshHint) (syncdomain.ReconcileReport, error)
+}
+
+type reconcileRequest struct {
+	trigger Trigger
+	hint    *syncdomain.PlaybackRefreshHint
+}
+
 type Service struct {
 	repository       Repository
 	reconciler       Reconciler
@@ -51,7 +62,8 @@ type Service struct {
 	logger           *slog.Logger
 	now              func() time.Time
 	runGate          chan struct{}
-	pendingTriggers  chan Trigger
+	pendingMu        sync.Mutex
+	pendingRequest   *reconcileRequest
 	settingsChanged  chan struct{}
 	startOnce        sync.Once
 	lifecycleMu      sync.RWMutex
@@ -72,7 +84,6 @@ func NewService(
 	return &Service{
 		repository: repository, reconciler: reconciler, connections: connectionService, secrets: secretManager,
 		logger: logger, now: time.Now, runGate: make(chan struct{}, 1), settingsChanged: make(chan struct{}, 1),
-		pendingTriggers:  make(chan Trigger, 1),
 		notificationHTTP: &http.Client{Timeout: 10 * time.Second},
 	}
 }
@@ -241,7 +252,7 @@ func (service *Service) EnsureWebhook(ctx context.Context, connectionID string, 
 	return Webhook{ConnectionID: connectionID, Path: "/api/v1/webhooks/" + connectionID + "/" + secret, CreatedAt: credential.CreatedAt}, nil
 }
 
-func (service *Service) AcceptWebhook(ctx context.Context, connectionID, candidate string) error {
+func (service *Service) AcceptWebhook(ctx context.Context, connectionID, candidate, contentType string, payload []byte) error {
 	credential, err := service.repository.WebhookCredential(ctx, connectionID)
 	if err != nil {
 		return ErrInvalidWebhook
@@ -253,30 +264,44 @@ func (service *Service) AcceptWebhook(ctx context.Context, connectionID, candida
 	if len(candidate) != len(expected) || subtle.ConstantTimeCompare([]byte(candidate), []byte(expected)) != 1 {
 		return ErrInvalidWebhook
 	}
-	service.Trigger(TriggerWebhook)
+	request := reconcileRequest{trigger: TriggerWebhook}
+	if hint, ok := parsePlaybackRefreshHint(connectionID, contentType, payload); ok {
+		request.hint = &hint
+	}
+	service.trigger(request)
 	return nil
 }
 
 func (service *Service) Trigger(trigger Trigger) bool {
-	if service.startTriggered(trigger) {
-		return true
-	}
-	select {
-	case service.pendingTriggers <- trigger:
-		return true
-	default:
-		return false
-	}
+	return service.trigger(reconcileRequest{trigger: trigger})
 }
 
-func (service *Service) startTriggered(trigger Trigger) bool {
+func (service *Service) trigger(request reconcileRequest) bool {
+	if service.startTriggered(request) {
+		return true
+	}
+	service.pendingMu.Lock()
+	defer service.pendingMu.Unlock()
+	if service.pendingRequest == nil {
+		service.pendingRequest = &request
+		return true
+	}
+	// Two item-specific webhooks can refer to different items. Promote the
+	// pending run to a full reconciliation so coalescing cannot lose an update.
+	if request.hint != nil && service.pendingRequest.hint != nil && !samePlaybackRefreshHint(*request.hint, *service.pendingRequest.hint) {
+		service.pendingRequest.hint = nil
+	}
+	return false
+}
+
+func (service *Service) startTriggered(request reconcileRequest) bool {
 	select {
 	case service.runGate <- struct{}{}:
 		ctx := service.runtimeContext()
 		go func() {
 			defer service.finishTriggered()
-			if _, err := service.runAcquired(ctx, trigger); err != nil {
-				service.logger.Warn("automated synchronization failed", "trigger", trigger, "error", err)
+			if _, err := service.runAcquired(ctx, request); err != nil {
+				service.logger.Warn("automated synchronization failed", "trigger", request.trigger, "error", err)
 			}
 		}()
 		return true
@@ -287,15 +312,21 @@ func (service *Service) startTriggered(trigger Trigger) bool {
 
 func (service *Service) finishTriggered() {
 	<-service.runGate
-	select {
-	case trigger := <-service.pendingTriggers:
-		if !service.startTriggered(trigger) {
-			select {
-			case service.pendingTriggers <- trigger:
-			default:
-			}
+	service.pendingMu.Lock()
+	pending := service.pendingRequest
+	service.pendingRequest = nil
+	service.pendingMu.Unlock()
+	if pending == nil {
+		return
+	}
+	if !service.startTriggered(*pending) {
+		service.pendingMu.Lock()
+		if service.pendingRequest == nil {
+			service.pendingRequest = pending
+		} else if pending.hint != nil && service.pendingRequest.hint != nil && !samePlaybackRefreshHint(*pending.hint, *service.pendingRequest.hint) {
+			service.pendingRequest.hint = nil
 		}
-	default:
+		service.pendingMu.Unlock()
 	}
 }
 
@@ -303,13 +334,13 @@ func (service *Service) Run(ctx context.Context, trigger Trigger) (Run, error) {
 	select {
 	case service.runGate <- struct{}{}:
 		defer service.finishTriggered()
-		return service.runAcquired(ctx, trigger)
+		return service.runAcquired(ctx, reconcileRequest{trigger: trigger})
 	default:
 		return Run{}, ErrRunInProgress
 	}
 }
 
-func (service *Service) runAcquired(ctx context.Context, trigger Trigger) (Run, error) {
+func (service *Service) runAcquired(ctx context.Context, request reconcileRequest) (Run, error) {
 	previousRuns, err := service.repository.ListAutomationRuns(ctx, 20)
 	if err != nil {
 		return Run{}, err
@@ -318,17 +349,17 @@ func (service *Service) runAcquired(ctx context.Context, trigger Trigger) (Run, 
 	if err != nil {
 		return Run{}, err
 	}
-	run := Run{ID: runID, Trigger: trigger, State: "running", StartedAt: service.now().UTC()}
+	run := Run{ID: runID, Trigger: request.trigger, State: "running", StartedAt: service.now().UTC()}
 	if err := service.repository.CreateAutomationRun(ctx, run); err != nil {
 		return Run{}, err
 	}
 	report := syncdomain.ReconcileReport{}
-	if trigger == TriggerStartup || trigger == TriggerReconcile {
+	if request.trigger == TriggerStartup || request.trigger == TriggerReconcile {
 		refreshIssues := service.refreshConnections(ctx)
 		report.Failed += len(refreshIssues)
 		report.Issues = append(report.Issues, refreshIssues...)
 	}
-	reconciled, reconcileErr := service.reconcileWithRetry(ctx)
+	reconciled, reconcileErr := service.reconcileWithRetry(ctx, request)
 	report.Observed += reconciled.Observed
 	report.Writes += reconciled.Writes
 	report.Active += reconciled.Active
@@ -559,7 +590,7 @@ func (service *Service) status(settings Settings, runs []Run) Status {
 	return status
 }
 
-func (service *Service) reconcileWithRetry(ctx context.Context) (syncdomain.ReconcileReport, error) {
+func (service *Service) reconcileWithRetry(ctx context.Context, request reconcileRequest) (syncdomain.ReconcileReport, error) {
 	delays := []time.Duration{0, 500 * time.Millisecond, 2 * time.Second}
 	var report syncdomain.ReconcileReport
 	var err error
@@ -573,13 +604,119 @@ func (service *Service) reconcileWithRetry(ctx context.Context) (syncdomain.Reco
 			case <-timer.C:
 			}
 		}
-		report, err = service.reconciler.Reconcile(ctx)
+		if request.hint != nil {
+			if targeted, ok := service.reconciler.(webhookReconciler); ok {
+				report, err = targeted.ReconcileWebhook(ctx, *request.hint)
+			} else {
+				report, err = service.reconciler.Reconcile(ctx)
+			}
+		} else {
+			report, err = service.reconciler.Reconcile(ctx)
+		}
 		if err == nil {
 			return report, nil
 		}
 		service.logger.Warn("synchronization attempt failed", "attempt", attempt+1, "error", err)
 	}
 	return report, err
+}
+
+func parsePlaybackRefreshHint(connectionID, contentType string, payload []byte) (syncdomain.PlaybackRefreshHint, bool) {
+	jsonPayload := payload
+	mediaType, parameters, err := mime.ParseMediaType(contentType)
+	if err == nil && mediaType == "multipart/form-data" {
+		boundary := parameters["boundary"]
+		if boundary == "" {
+			return syncdomain.PlaybackRefreshHint{}, false
+		}
+		parts := multipart.NewReader(bytes.NewReader(payload), boundary)
+		jsonPayload = nil
+		for {
+			part, partErr := parts.NextPart()
+			if errors.Is(partErr, io.EOF) {
+				break
+			}
+			if partErr != nil {
+				return syncdomain.PlaybackRefreshHint{}, false
+			}
+			if part.FormName() == "payload" {
+				jsonPayload, err = io.ReadAll(part)
+				_ = part.Close()
+				if err != nil {
+					return syncdomain.PlaybackRefreshHint{}, false
+				}
+				break
+			}
+			_ = part.Close()
+		}
+	}
+	if len(jsonPayload) == 0 {
+		return syncdomain.PlaybackRefreshHint{}, false
+	}
+	var event struct {
+		Event            string `json:"event"`
+		NotificationType string `json:"NotificationType"`
+		UserID           string `json:"UserId"`
+		Username         string `json:"Username"`
+		NotificationUser string `json:"NotificationUsername"`
+		ItemID           string `json:"ItemId"`
+		ItemType         string `json:"ItemType"`
+		Account          struct {
+			Title string `json:"title"`
+		} `json:"Account"`
+		Metadata struct {
+			RatingKey string `json:"ratingKey"`
+			Type      string `json:"type"`
+		} `json:"Metadata"`
+		User struct {
+			ID   string `json:"Id"`
+			Name string `json:"Name"`
+		} `json:"User"`
+		Item struct {
+			ID   string `json:"Id"`
+			Type string `json:"Type"`
+		} `json:"Item"`
+	}
+	if err := json.Unmarshal(jsonPayload, &event); err != nil {
+		return syncdomain.PlaybackRefreshHint{}, false
+	}
+	eventName := strings.ToLower(firstWebhookValue(event.Event, event.NotificationType))
+	if !playbackWebhookEvent(eventName) {
+		return syncdomain.PlaybackRefreshHint{}, false
+	}
+	itemType := strings.ToLower(firstWebhookValue(event.Metadata.Type, event.ItemType, event.Item.Type))
+	if itemType != "" && itemType != "movie" && itemType != "episode" {
+		return syncdomain.PlaybackRefreshHint{}, false
+	}
+	hint := syncdomain.PlaybackRefreshHint{
+		ConnectionID: connectionID, AccountRemoteID: firstWebhookValue(event.UserID, event.User.ID),
+		AccountName:  firstWebhookValue(event.Account.Title, event.NotificationUser, event.Username, event.User.Name),
+		RemoteItemID: firstWebhookValue(event.Metadata.RatingKey, event.ItemID, event.Item.ID),
+	}
+	return hint, hint.ConnectionID != "" && hint.RemoteItemID != "" && (hint.AccountRemoteID != "" || hint.AccountName != "")
+}
+
+func firstWebhookValue(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func samePlaybackRefreshHint(left, right syncdomain.PlaybackRefreshHint) bool {
+	return left.ConnectionID == right.ConnectionID && left.RemoteItemID == right.RemoteItemID &&
+		left.AccountRemoteID == right.AccountRemoteID && left.AccountName == right.AccountName
+}
+
+func playbackWebhookEvent(event string) bool {
+	switch event {
+	case "media.pause", "media.play", "media.resume", "media.scrobble", "media.stop", "playback.started":
+		return true
+	default:
+		return strings.Contains(event, "playback") || strings.Contains(event, "userdata")
+	}
 }
 
 func (service *Service) schedule(ctx context.Context) {

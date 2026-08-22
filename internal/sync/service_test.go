@@ -20,9 +20,31 @@ import (
 
 type syncFixtureAdapter struct {
 	writes atomic.Int32
+	reads  atomic.Int32
 	mu     sync.Mutex
 	states map[string]providers.Playback
 	active map[string]bool
+}
+
+type countingSyncRepository struct {
+	*storage.Store
+	recordCalls   atomic.Int32
+	conflictCalls atomic.Int32
+}
+
+func (repository *countingSyncRepository) RecordObservation(ctx context.Context, observation syncdomain.Observation) (bool, error) {
+	repository.recordCalls.Add(1)
+	return repository.Store.RecordObservation(ctx, observation)
+}
+
+func (repository *countingSyncRepository) OpenConflictForCanonical(ctx context.Context, personID, canonicalID string) (bool, error) {
+	repository.conflictCalls.Add(1)
+	return repository.Store.OpenConflictForCanonical(ctx, personID, canonicalID)
+}
+
+func (repository *countingSyncRepository) resetCounts() {
+	repository.recordCalls.Store(0)
+	repository.conflictCalls.Store(0)
 }
 
 func (adapter *syncFixtureAdapter) Inspect(_ context.Context, endpoint providers.Endpoint) (providers.ServerInfo, error) {
@@ -38,6 +60,7 @@ func (adapter *syncFixtureAdapter) DiscoverLibraries(context.Context, providers.
 }
 
 func (adapter *syncFixtureAdapter) ReadInventory(_ context.Context, request providers.InventoryRequest) ([]providers.InventoryItem, error) {
+	adapter.reads.Add(1)
 	adapter.mu.Lock()
 	playback := adapter.states[request.Endpoint.BaseURL]
 	adapter.mu.Unlock()
@@ -46,6 +69,15 @@ func (adapter *syncFixtureAdapter) ReadInventory(_ context.Context, request prov
 		DirectIDs: []providers.ProviderID{{Namespace: "tmdb", Value: "329865"}},
 		Playback:  playback,
 	}}, nil
+}
+
+func (adapter *syncFixtureAdapter) ReadPlayback(_ context.Context, request providers.PlaybackReadRequest) (providers.Playback, bool, error) {
+	if request.RemoteItemID != "arrival" {
+		return providers.Playback{}, false, nil
+	}
+	adapter.mu.Lock()
+	defer adapter.mu.Unlock()
+	return adapter.states[request.Endpoint.BaseURL], true, nil
 }
 
 func (adapter *syncFixtureAdapter) WritePlaybackState(_ context.Context, request providers.StateWriteRequest) error {
@@ -103,7 +135,8 @@ func testProviderSyncScenario(t *testing.T, kind providers.Kind) {
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
 	inventoryService := inventory.NewService(store, connectionService, peopleService, registry)
-	syncService := syncdomain.NewService(store, inventoryService, connectionService, peopleService, registry)
+	syncRepository := &countingSyncRepository{Store: store}
+	syncService := syncdomain.NewService(syncRepository, inventoryService, connectionService, peopleService, registry)
 
 	baseline, err := connectionService.Create(ctx, connections.CreateInput{Kind: kind, Name: "Baseline", BaseURL: "http://baseline.test", Token: "token"})
 	if err != nil {
@@ -153,14 +186,31 @@ func testProviderSyncScenario(t *testing.T, kind providers.Kind) {
 	if err != nil || report.Writes != 0 || adapter.writes.Load() != 1 {
 		t.Fatalf("Reconcile(echo) = %#v, writes %d, %v", report, adapter.writes.Load(), err)
 	}
+	syncRepository.resetCounts()
+	report, err = syncService.Reconcile(ctx)
+	if err != nil || report.Observed != 0 || report.Writes != 0 {
+		t.Fatalf("Reconcile(unchanged) = %#v, %v", report, err)
+	}
+	if calls := syncRepository.recordCalls.Load(); calls != 0 {
+		t.Fatalf("RecordObservation() calls for unchanged inventory = %d, want 0", calls)
+	}
+	if calls := syncRepository.conflictCalls.Load(); calls != 0 {
+		t.Fatalf("OpenConflictForCanonical() calls for unchanged inventory = %d, want 0", calls)
+	}
 
 	actionAt := time.Now().UTC().Add(-10 * time.Minute)
 	adapter.setState("http://destination.test", providers.Playback{
 		Status: providers.PlaybackInProgress, PositionMS: 900_000, DurationMS: 6_960_000, LastPlayedAt: actionAt,
 	})
-	report, err = syncService.Reconcile(ctx)
+	readsBeforeWebhook := adapter.reads.Load()
+	report, err = syncService.ReconcileWebhook(ctx, syncdomain.PlaybackRefreshHint{
+		ConnectionID: destination.ID, AccountRemoteID: "alex", RemoteItemID: "arrival",
+	})
 	if err != nil || report.Writes != 1 || adapter.writes.Load() != 2 {
-		t.Fatalf("Reconcile(resume) = %#v, writes %d, %v", report, adapter.writes.Load(), err)
+		t.Fatalf("ReconcileWebhook(resume) = %#v, writes %d, %v", report, adapter.writes.Load(), err)
+	}
+	if adapter.reads.Load() != readsBeforeWebhook {
+		t.Fatalf("targeted webhook inventory reads = %d, want %d", adapter.reads.Load(), readsBeforeWebhook)
 	}
 
 	adapter.setState("http://destination.test", providers.Playback{

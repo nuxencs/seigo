@@ -3,7 +3,7 @@ SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
 .PHONY: help install dev dev-backend dev-frontend build build-backend build-frontend \
-	test test-race lint lint-backend lint-frontend typecheck format fix tidy check
+	test test-race lint lint-backend lint-frontend typecheck format fix tidy check database-compact
 
 help: ## Show available development commands.
 	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z0-9_-]+:.*## / { printf "  %-16s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -56,3 +56,6 @@ tidy: ## Tidy Go module dependencies.
 	go mod tidy -v
 
 check: typecheck lint test build ## Run the complete local verification gate.
+
+database-compact: ## Compact the configured SQLite database while seigo is stopped.
+	go run ./cmd/seigo database compact

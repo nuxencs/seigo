@@ -14,6 +14,33 @@ import (
 
 const maximumResponseSize = 8 << 20
 
+var errProviderResponseTooLarge = errors.New("provider response exceeds size limit")
+
+type responseLimitReader struct {
+	reader    io.Reader
+	remaining int64
+	read      int64
+}
+
+func (reader *responseLimitReader) Read(buffer []byte) (int, error) {
+	if reader.remaining == 0 {
+		var probe [1]byte
+		count, err := reader.reader.Read(probe[:])
+		reader.read += int64(count)
+		if count > 0 {
+			return 0, errProviderResponseTooLarge
+		}
+		return 0, err
+	}
+	if int64(len(buffer)) > reader.remaining {
+		buffer = buffer[:reader.remaining]
+	}
+	count, err := reader.reader.Read(buffer)
+	reader.remaining -= int64(count)
+	reader.read += int64(count)
+	return count, err
+}
+
 type providerClient struct {
 	httpClient *http.Client
 	kind       Kind
@@ -71,6 +98,9 @@ func (client providerClient) do(
 		request.Header.Set("Authorization", `MediaBrowser Client="seigo", Device="server", DeviceId="seigo", Version="0.1"`)
 	}
 
+	finishMetrics := beginRequestMetrics(ctx)
+	var responseBytes int64
+	defer func() { finishMetrics(responseBytes) }()
 	response, err := client.httpClient.Do(request)
 	if err != nil {
 		return fmt.Errorf("contact %s server: %w", client.kind, err)
@@ -82,16 +112,19 @@ func (client providerClient) do(
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("%s returned HTTP %d", client.kind, response.StatusCode)
 	}
-	limited := io.LimitReader(response.Body, maximumResponseSize+1)
-	body, err := io.ReadAll(limited)
-	if err != nil {
-		return fmt.Errorf("read %s response: %w", client.kind, err)
-	}
-	if len(body) > maximumResponseSize {
-		return errors.New("provider response exceeds size limit")
-	}
-	if err := decode(strings.NewReader(string(body))); err != nil {
+	limited := &responseLimitReader{reader: response.Body, remaining: maximumResponseSize}
+	defer func() { responseBytes = limited.read }()
+	if err := decode(limited); err != nil {
+		if errors.Is(err, errProviderResponseTooLarge) {
+			return errProviderResponseTooLarge
+		}
 		return fmt.Errorf("decode %s response: %w", client.kind, err)
+	}
+	if _, err := io.Copy(io.Discard, limited); err != nil {
+		if errors.Is(err, errProviderResponseTooLarge) {
+			return errProviderResponseTooLarge
+		}
+		return fmt.Errorf("read %s response: %w", client.kind, err)
 	}
 	return nil
 }
@@ -123,6 +156,9 @@ func (client providerClient) sendJSON(ctx context.Context, method string, endpoi
 		request.Header.Set("X-Emby-Token", endpoint.Token)
 		request.Header.Set("Authorization", `MediaBrowser Client="seigo", Device="server", DeviceId="seigo", Version="0.1"`)
 	}
+	finishMetrics := beginRequestMetrics(ctx)
+	var responseBytes int64
+	defer func() { finishMetrics(responseBytes) }()
 	response, err := client.httpClient.Do(request)
 	if err != nil {
 		return fmt.Errorf("contact %s server: %w", client.kind, err)
@@ -134,6 +170,8 @@ func (client providerClient) sendJSON(ctx context.Context, method string, endpoi
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("%s returned HTTP %d", client.kind, response.StatusCode)
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumResponseSize))
+	limited := &responseLimitReader{reader: response.Body, remaining: maximumResponseSize}
+	_, _ = io.Copy(io.Discard, limited)
+	responseBytes = limited.read
 	return nil
 }

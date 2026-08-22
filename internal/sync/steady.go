@@ -28,6 +28,32 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 	if err != nil {
 		return ReconcileReport{}, err
 	}
+	return service.reconcileView(ctx, previous, view)
+}
+
+func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefreshHint) (ReconcileReport, error) {
+	updated, err := service.inventory.RefreshPlayback(ctx, inventory.PlaybackRefreshRequest{
+		ConnectionID: hint.ConnectionID, AccountRemoteID: hint.AccountRemoteID,
+		AccountName: hint.AccountName, RemoteItemID: hint.RemoteItemID,
+	})
+	if err != nil {
+		return ReconcileReport{}, err
+	}
+	if !updated {
+		return service.Reconcile(ctx)
+	}
+	previous, err := service.repository.LatestObservedBySource(ctx)
+	if err != nil {
+		return ReconcileReport{}, err
+	}
+	view, err := service.inventory.View(ctx)
+	if err != nil {
+		return ReconcileReport{}, err
+	}
+	return service.reconcileView(ctx, previous, view)
+}
+
+func (service *Service) reconcileView(ctx context.Context, previous map[string]Observation, view inventory.View) (ReconcileReport, error) {
 	peopleList, err := service.people.List(ctx)
 	if err != nil {
 		return ReconcileReport{}, err
@@ -39,13 +65,23 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 	now := service.now().UTC()
 	report := ReconcileReport{Failed: len(view.Issues), Issues: append([]inventory.ScanIssue(nil), view.Issues...)}
 	affected := make(map[string]inventory.AccountItem)
+	destinations := make(map[string][]inventory.AccountItem)
+	pending := make(map[string]inventory.AccountItem)
 	for _, item := range view.Items {
 		if !view.Available(item) || !initialized[item.PersonID] || item.CanonicalID == "" ||
 			(item.MatchStatus != inventory.MatchAutomatic && item.MatchStatus != inventory.MatchManual) {
 			continue
 		}
+		groupKey := playbackGroupKey(item.PersonID, item.CanonicalID)
+		destinations[groupKey] = append(destinations[groupKey], item)
 		prior, hasPrior := previous[item.ID]
 		changed := hasPrior && !playbackEqual(prior.Playback, item.Playback)
+		if hasPrior && !changed {
+			if prior.ExplicitAction {
+				pending[groupKey] = item
+			}
+			continue
+		}
 		explicit := changed
 		provenance := "inventory reconciliation"
 		if changed && !prior.ExplicitAction {
@@ -86,11 +122,16 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 		}
 		if inserted {
 			report.Observed++
+			affected[groupKey] = item
 		}
-		affected[item.PersonID+"\x00"+item.CanonicalID] = item
+	}
+	for groupKey, item := range pending {
+		if playbackStatesDiffer(destinations[groupKey]) {
+			affected[groupKey] = item
+		}
 	}
 
-	for _, item := range affected {
+	for groupKey, item := range affected {
 		open, err := service.repository.OpenConflictForCanonical(ctx, item.PersonID, item.CanonicalID)
 		if err != nil {
 			return report, err
@@ -139,7 +180,7 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 		if err := service.repository.SavePlaybackProjection(ctx, winner, now); err != nil {
 			return report, err
 		}
-		partial, err := service.propagate(ctx, winner, view)
+		partial, err := service.propagateItems(ctx, winner, destinations[groupKey])
 		if err != nil {
 			return report, err
 		}
@@ -177,12 +218,22 @@ func (service *Service) ResolveConflict(ctx context.Context, conflictID, observa
 }
 
 func (service *Service) propagate(ctx context.Context, winner Observation, view inventory.View) (ReconcileReport, error) {
+	items := make([]inventory.AccountItem, 0)
+	for _, item := range view.Items {
+		if view.Available(item) && item.PersonID == winner.PersonID && item.CanonicalID == winner.CanonicalID &&
+			(item.MatchStatus == inventory.MatchAutomatic || item.MatchStatus == inventory.MatchManual) {
+			items = append(items, item)
+		}
+	}
+	return service.propagateItems(ctx, winner, items)
+}
+
+func (service *Service) propagateItems(ctx context.Context, winner Observation, items []inventory.AccountItem) (ReconcileReport, error) {
 	report := ReconcileReport{}
 	activeByAccount := make(map[string]map[string]bool)
 	failedAccounts := make(map[string]bool)
-	for _, destination := range view.Items {
-		if !view.Available(destination) || failedAccounts[destination.RemoteAccountID] ||
-			destination.PersonID != winner.PersonID || destination.CanonicalID != winner.CanonicalID ||
+	for _, destination := range items {
+		if failedAccounts[destination.RemoteAccountID] ||
 			destination.RemoteAccountID == winner.RemoteAccountID ||
 			(destination.MatchStatus != inventory.MatchAutomatic && destination.MatchStatus != inventory.MatchManual) ||
 			playbackEqual(destination.Playback, winner.Playback) {
@@ -275,6 +326,23 @@ func (service *Service) propagate(ctx context.Context, winner Observation, view 
 		report.Writes++
 	}
 	return report, nil
+}
+
+func playbackGroupKey(personID, canonicalID string) string {
+	return personID + "\x00" + canonicalID
+}
+
+func playbackStatesDiffer(items []inventory.AccountItem) bool {
+	if len(items) < 2 {
+		return false
+	}
+	baseline := items[0].Playback
+	for _, item := range items[1:] {
+		if !playbackEqual(baseline, item.Playback) {
+			return true
+		}
+	}
+	return false
 }
 
 func playbackCompetes(left, right providers.Playback) bool {

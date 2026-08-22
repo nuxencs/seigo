@@ -35,6 +35,30 @@ The scan process reached a 322 MB physical-memory peak. A 12-second process samp
 
 The SQLite file is 261 MB. It has 66,881 pages and 39,470 free pages, so 59 percent of the file is unused space. `VACUUM INTO` produced an equivalent 100 MB copy with no free pages. The database has no `sqlite_stat1` statistics because `ANALYZE` has not run.
 
+## Implementation results
+
+Measurements after the performance work used a new isolated copy of the same database. The scan made read-only requests to the configured media servers and wrote only to the copy.
+
+| Operation | Before | After |
+|---|---:|---:|
+| Full inventory scan and match | 75 s | 48.9-49.5 s |
+| Scan peak resident memory | 322 MB | 224 MB |
+| Overview summary reads | 1.57-1.70 s | 73-99 ms |
+| Sync history read | 0.79-0.88 s | 0.3-1.2 ms |
+| Activity last page | 87.6-90.1 ms | about 25 ms |
+| Matched-media first page | 256-270 ms | 111-120 ms plus a separately cached 71-72 ms summary |
+| Matched-media last page | 272 ms | 124-125 ms plus the cached summary |
+| Needs-review and unmatched page queries | 70-77 ms | about 0.1 ms plus the cached summary |
+| Targeted playback webhook data refresh | Full 48.9 s scan | 944 ms for one provider read, one state update, and the inventory view |
+
+The scan completed with 72,066 account items, 36,033 server items, and no provider issues. Database page count and free-page count did not increase during the scan. This confirms that differential batch writes prevent the previous replacement churn.
+
+The explicit compaction command reduced a database copy from 273,944,576 bytes to 105,721,856 bytes. It reclaimed 168,222,720 bytes, removed all free pages, and created planner statistics. Compaction remains an offline, operator-run maintenance action.
+
+The instrumented full scan made 162 provider requests and decoded 144,030,515 response bytes. Summed provider request time was 88.4 seconds because two reads overlap. Overlap-aware provider-active wall time was 44.2 seconds. Persistence took 3.15 seconds, matching took 0.54 seconds, and the final inventory view took 0.83 seconds. Provider communication is 90 percent of total scan wall time.
+
+Matches paging now uses a `status, canonical_id, server_item_id` index and no longer recalculates the aggregate summary for every page or filter request. The summary has its own TanStack Query cache. The current indexed grouping query meets the page target, so no persisted `media_groups` table was added.
+
 ## Findings
 
 Severity tags:

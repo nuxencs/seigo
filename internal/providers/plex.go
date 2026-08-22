@@ -155,7 +155,7 @@ func (adapter *PlexAdapter) DiscoverLibraries(ctx context.Context, endpoint Endp
 
 func (adapter *PlexAdapter) ReadInventory(ctx context.Context, request InventoryRequest) ([]InventoryItem, error) {
 	read := func(mediaType int) ([]plexMediaItem, error) {
-		const pageSize = 500
+		const pageSize = 1000
 		query := url.Values{}
 		query.Set("type", strconv.Itoa(mediaType))
 		query.Set("includeGuids", "1")
@@ -272,6 +272,22 @@ func (adapter *PlexAdapter) WritePlaybackState(ctx context.Context, request Stat
 		return fmt.Errorf("unsupported playback status %q", request.Playback.Status)
 	}
 	return adapter.serverClient.sendJSON(ctx, method, request.Endpoint, requestPath+"?"+query.Encode(), nil)
+}
+
+func (adapter *PlexAdapter) ReadPlayback(ctx context.Context, request PlaybackReadRequest) (Playback, bool, error) {
+	var response struct {
+		MediaContainer struct {
+			Metadata []plexMediaItem `json:"Metadata"`
+		} `json:"MediaContainer"`
+	}
+	requestPath := "/library/metadata/" + url.PathEscape(request.RemoteItemID)
+	if err := adapter.serverClient.getJSON(ctx, request.Endpoint, requestPath, &response); err != nil {
+		return Playback{}, false, err
+	}
+	if len(response.MediaContainer.Metadata) == 0 {
+		return Playback{}, false, nil
+	}
+	return plexPlayback(response.MediaContainer.Metadata[0]), true, nil
 }
 
 func (adapter *PlexAdapter) ActiveItemIDs(ctx context.Context, request ActiveSessionRequest) (map[string]bool, error) {

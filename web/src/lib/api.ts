@@ -210,7 +210,8 @@ export type SyncPlan = {
   status: "preview" | "applying" | "applied" | "failed";
   created_at: string;
   applied_at?: string;
-  mutations: SyncMutation[];
+  mutation_count: number;
+  mutations?: SyncMutation[];
 };
 
 export type Observation = {
@@ -323,17 +324,25 @@ export type MatchCandidate = {
   right: ServerItem;
 };
 
+export type InventorySummary = {
+  items: number;
+  copies: number;
+  matched: number;
+  matched_copies: number;
+  suggested: number;
+  conflicts: number;
+  unmatched: number;
+  last_scan_at?: string;
+};
+
+export type InventorySummaryView = {
+  summary: InventorySummary;
+  issues?: ScanIssue[];
+  scan: InventoryScanStatus;
+};
+
 export type InventoryView = {
-  summary: {
-    items: number;
-    copies: number;
-    matched: number;
-    matched_copies: number;
-    suggested: number;
-    conflicts: number;
-    unmatched: number;
-    last_scan_at?: string;
-  };
+  summary: InventorySummary;
   items: ServerItem[];
   groups: MediaGroup[];
   candidates: MatchCandidate[];
@@ -481,15 +490,22 @@ export const api = {
       { method: "DELETE" },
     ),
   inventory: (view: InventoryPageView, mediaType: InventoryMediaType, query = "", offset = 0, signal?: AbortSignal) => {
-    const parameters = new URLSearchParams({ view, offset: String(offset), limit: "50" });
+    const parameters = new URLSearchParams({ view, offset: String(offset), limit: "50", include_summary: "false" });
     if (mediaType !== "all") parameters.set("media_type", mediaType);
     if (query) parameters.set("q", query);
     return request<InventoryView>(`/api/v1/inventory?${parameters}`, { signal });
+  },
+  inventorySummary: (mediaType: InventoryMediaType, signal?: AbortSignal) => {
+    const parameters = new URLSearchParams();
+    if (mediaType !== "all") parameters.set("media_type", mediaType);
+    return request<InventorySummaryView>(`/api/v1/inventory/summary?${parameters}`, { signal });
   },
   scanInventory: () => request<InventoryScanStatus>("/api/v1/inventory/scan", { method: "POST" }),
   approveMatchCandidate: (id: string) =>
     request<void>(`/api/v1/match-candidates/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   syncView: (signal?: AbortSignal) => request<SyncView>("/api/v1/sync", { signal }),
+  syncPlan: (planID: string) =>
+    request<SyncPlan>(`/api/v1/sync-plans/${encodeURIComponent(planID)}`),
   previewInitialSync: (personID: string, baselineAccountID: string) =>
     request<SyncPlan>(`/api/v1/people/${encodeURIComponent(personID)}/sync-preview`, {
       method: "POST",

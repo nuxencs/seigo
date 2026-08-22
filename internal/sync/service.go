@@ -39,6 +39,7 @@ type Repository interface {
 	ResolvePlaybackConflict(context.Context, string, string, time.Time) error
 	PropagationState(context.Context, string) (string, error)
 	SavePropagation(context.Context, string, Observation, inventory.AccountItem, string, string, time.Time, *Observation) error
+	OpenPlaybackConflictCount(context.Context) (int, error)
 }
 
 type Service struct {
@@ -135,6 +136,7 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 	if err := service.repository.SaveSyncPreview(ctx, personID, baselineAccountID, plan, observations); err != nil {
 		return Plan{}, fmt.Errorf("save sync preview: %w", err)
 	}
+	plan.MutationCount = len(plan.Mutations)
 	return plan, nil
 }
 
@@ -197,6 +199,14 @@ func (service *Service) Apply(ctx context.Context, planID string) (Plan, error) 
 
 func (service *Service) View(ctx context.Context) (View, error) {
 	return service.repository.SyncView(ctx)
+}
+
+func (service *Service) Plan(ctx context.Context, planID string) (Plan, error) {
+	return service.repository.SyncPlan(ctx, planID)
+}
+
+func (service *Service) OpenConflictCount(ctx context.Context) (int, error) {
+	return service.repository.OpenPlaybackConflictCount(ctx)
 }
 
 func (service *Service) RecentActivity(ctx context.Context, limit int) (View, error) {

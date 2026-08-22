@@ -121,6 +121,12 @@ type StateWriteRequest struct {
 	Playback        Playback
 }
 
+type PlaybackReadRequest struct {
+	Endpoint        Endpoint
+	AccountRemoteID string
+	RemoteItemID    string
+}
+
 type ActiveSessionRequest struct {
 	Endpoint        Endpoint
 	AccountRemoteID string
@@ -152,6 +158,10 @@ type InventoryReader interface {
 
 type StateWriter interface {
 	WritePlaybackState(context.Context, StateWriteRequest) error
+}
+
+type PlaybackReader interface {
+	ReadPlayback(context.Context, PlaybackReadRequest) (Playback, bool, error)
 }
 
 type ActiveSessionReader interface {
@@ -217,6 +227,18 @@ func (registry *Registry) StateWriter(kind Kind) (StateWriter, error) {
 		return nil, fmt.Errorf("provider %q does not support playback writes", kind)
 	}
 	return writer, nil
+}
+
+func (registry *Registry) PlaybackReader(kind Kind) (PlaybackReader, error) {
+	adapter, err := registry.Adapter(kind)
+	if err != nil {
+		return nil, err
+	}
+	reader, ok := adapter.(PlaybackReader)
+	if !ok {
+		return nil, fmt.Errorf("provider %q does not support playback reads", kind)
+	}
+	return reader, nil
 }
 
 func (registry *Registry) ActiveSessionReader(kind Kind) (ActiveSessionReader, error) {

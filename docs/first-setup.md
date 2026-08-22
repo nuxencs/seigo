@@ -32,7 +32,7 @@ The starting server is used once. After initialization, no server remains author
 
 ## 7. Enable automation
 
-Open Settings. Keep the default 30-minute check and 24-hour full scan unless the server size requires another schedule. Create a webhook URL for each server and add it to that media server's webhook configuration. This step is optional because polling works without webhooks.
+Open Settings. Keep the default 30-minute check and 24-hour full scan unless the server size requires another schedule. Create a webhook URL in each server dialog and add it to that media server's webhook configuration. See [Provider notes](providers.md#webhooks) for the Jellyfin and Emby payload template. This step is optional because polling works without webhooks.
 
 If needed, enable problem notifications and add a generic webhook URL. The default sends an alert after three failed checks and sends a recovery message when synchronization works again.
 

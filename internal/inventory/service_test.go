@@ -23,6 +23,23 @@ type blockingAdapter struct {
 	release chan struct{}
 }
 
+type concurrentAdapter struct {
+	started chan string
+	release chan struct{}
+}
+
+type playbackAdapter struct {
+	partialAdapter
+	playback providers.Playback
+}
+
+func (adapter playbackAdapter) ReadPlayback(_ context.Context, request providers.PlaybackReadRequest) (providers.Playback, bool, error) {
+	if request.AccountRemoteID != "alex" || request.RemoteItemID != "arrival" {
+		return providers.Playback{}, false, nil
+	}
+	return adapter.playback, true, nil
+}
+
 func (partialAdapter) Inspect(_ context.Context, endpoint providers.Endpoint) (providers.ServerInfo, error) {
 	name := strings.TrimPrefix(endpoint.BaseURL, "http://")
 	return providers.ServerInfo{ID: name, Name: name, Version: "1"}, nil
@@ -65,6 +82,32 @@ func (adapter blockingAdapter) ReadInventory(ctx context.Context, _ providers.In
 		return nil, ctx.Err()
 	case <-adapter.release:
 		return []providers.InventoryItem{{RemoteID: "arrival", Type: providers.MediaMovie, Title: "Arrival"}}, nil
+	}
+}
+
+func (concurrentAdapter) Inspect(context.Context, providers.Endpoint) (providers.ServerInfo, error) {
+	return providers.ServerInfo{ID: "server", Name: "Server", Version: "1"}, nil
+}
+
+func (concurrentAdapter) DiscoverAccounts(context.Context, providers.Endpoint, providers.ServerInfo) ([]providers.RemoteAccount, error) {
+	return []providers.RemoteAccount{
+		{RemoteID: "account-1", Name: "One", CredentialState: providers.CredentialConnection},
+		{RemoteID: "account-2", Name: "Two", CredentialState: providers.CredentialConnection},
+		{RemoteID: "account-3", Name: "Three", CredentialState: providers.CredentialConnection},
+	}, nil
+}
+
+func (concurrentAdapter) DiscoverLibraries(context.Context, providers.Endpoint) ([]providers.Library, error) {
+	return []providers.Library{{RemoteID: "movies", Name: "Movies", CollectionType: "movies", Supported: true}}, nil
+}
+
+func (adapter concurrentAdapter) ReadInventory(ctx context.Context, request providers.InventoryRequest) ([]providers.InventoryItem, error) {
+	adapter.started <- request.AccountRemoteID
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-adapter.release:
+		return []providers.InventoryItem{{RemoteID: request.AccountRemoteID, Type: providers.MediaMovie, Title: request.AccountRemoteID}}, nil
 	}
 }
 
@@ -115,6 +158,51 @@ func TestScanContinuesWhenOneServerIsUnavailable(t *testing.T) {
 	}
 	if view.Available(inventory.AccountItem{RemoteAccountID: offline.Accounts[0].ID, LibraryID: offline.Libraries[0].ID}) {
 		t.Fatal("offline item was marked available")
+	}
+}
+
+func TestRefreshPlaybackUpdatesOneKnownAccountItem(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "seigo.db"))
+	if err != nil {
+		t.Fatalf("storage.Open() error = %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	secretManager, err := secrets.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatalf("secrets.LoadOrCreate() error = %v", err)
+	}
+	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{
+		providers.Jellyfin: playbackAdapter{playback: providers.Playback{Status: providers.PlaybackWatched, DurationMS: 300_000}},
+	})
+	connectionService := connections.NewService(store, registry, secretManager)
+	peopleService := people.NewService(store)
+	service := inventory.NewService(store, connectionService, peopleService, registry)
+	connection, err := connectionService.Create(ctx, connections.CreateInput{
+		Kind: providers.Jellyfin, Name: "Server", BaseURL: "http://server.test", Token: "token",
+	})
+	if err != nil {
+		t.Fatalf("Create(connection) error = %v", err)
+	}
+	person, err := peopleService.Create(ctx, "Alex")
+	if err != nil {
+		t.Fatalf("Create(person) error = %v", err)
+	}
+	if _, err := peopleService.MapAccount(ctx, person.ID, connection.Accounts[0].ID); err != nil {
+		t.Fatalf("MapAccount() error = %v", err)
+	}
+	if _, err := service.Scan(ctx); err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	updated, err := service.RefreshPlayback(ctx, inventory.PlaybackRefreshRequest{
+		ConnectionID: connection.ID, AccountRemoteID: "alex", RemoteItemID: "arrival",
+	})
+	if err != nil || !updated {
+		t.Fatalf("RefreshPlayback() = %t, %v", updated, err)
+	}
+	items, err := store.ListAccountItems(ctx)
+	if err != nil || len(items) != 1 || items[0].Playback.Status != providers.PlaybackWatched {
+		t.Fatalf("account items = %#v, %v", items, err)
 	}
 }
 
@@ -176,5 +264,72 @@ func TestStartedScanRemainsVisibleAcrossPageRequests(t *testing.T) {
 			t.Fatalf("scan did not complete: %#v, %v", page.Scan, err)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestScanLimitsConcurrentReadsPerServer(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "seigo.db"))
+	if err != nil {
+		t.Fatalf("storage.Open() error = %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	secretManager, err := secrets.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatalf("secrets.LoadOrCreate() error = %v", err)
+	}
+	adapter := concurrentAdapter{started: make(chan string, 3), release: make(chan struct{}, 3)}
+	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
+	connectionService := connections.NewService(store, registry, secretManager)
+	peopleService := people.NewService(store)
+	service := inventory.NewService(store, connectionService, peopleService, registry)
+	connection, err := connectionService.Create(ctx, connections.CreateInput{
+		Kind: providers.Jellyfin, Name: "Server", BaseURL: "http://server.test", Token: "token",
+	})
+	if err != nil {
+		t.Fatalf("Create(connection) error = %v", err)
+	}
+	for index, account := range connection.Accounts {
+		person, err := peopleService.Create(ctx, account.Name)
+		if err != nil {
+			t.Fatalf("Create(person %d) error = %v", index, err)
+		}
+		if _, err := peopleService.MapAccount(ctx, person.ID, account.ID); err != nil {
+			t.Fatalf("MapAccount(%d) error = %v", index, err)
+		}
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.Scan(ctx)
+		done <- err
+	}()
+	for range 2 {
+		select {
+		case <-adapter.started:
+		case <-time.After(time.Second):
+			t.Fatal("concurrent inventory read did not start")
+		}
+	}
+	select {
+	case account := <-adapter.started:
+		t.Fatalf("third inventory read %q started before a slot was available", account)
+	case <-time.After(25 * time.Millisecond):
+	}
+	adapter.release <- struct{}{}
+	select {
+	case <-adapter.started:
+	case <-time.After(time.Second):
+		t.Fatal("third inventory read did not start after a slot was released")
+	}
+	adapter.release <- struct{}{}
+	adapter.release <- struct{}{}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Scan() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("scan did not complete")
 	}
 }
