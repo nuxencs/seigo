@@ -65,7 +65,7 @@ func run(logger *slog.Logger, arguments ...string) error {
 	connectionService := connections.NewService(store, providerRegistry, secretManager)
 	peopleService := people.NewService(store)
 	inventoryService := inventory.NewService(store, connectionService, peopleService, providerRegistry, logger)
-	syncService := syncdomain.NewService(store, inventoryService, connectionService, peopleService, providerRegistry)
+	syncService := syncdomain.NewService(store, inventoryService, connectionService, peopleService, providerRegistry, logger)
 	automationService := automation.NewService(store, syncService, connectionService, secretManager, logger)
 	if err := automationService.Start(ctx); err != nil {
 		return err

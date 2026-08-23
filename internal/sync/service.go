@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
+	stdsync "sync"
 	"time"
 
 	"github.com/nuxencs/seigo/internal/connections"
@@ -48,11 +50,20 @@ type Service struct {
 	connections *connections.Service
 	people      *people.Service
 	providers   *providers.Registry
+	logger      *slog.Logger
 	now         func() time.Time
+	steadyMu    stdsync.Mutex
 }
 
-func NewService(repository Repository, inventoryService *inventory.Service, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry) *Service {
-	return &Service{repository: repository, inventory: inventoryService, connections: connectionService, people: peopleService, providers: registry, now: time.Now}
+func NewService(repository Repository, inventoryService *inventory.Service, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry, loggers ...*slog.Logger) *Service {
+	var logger *slog.Logger
+	if len(loggers) > 0 {
+		logger = loggers[0]
+	}
+	return &Service{
+		repository: repository, inventory: inventoryService, connections: connectionService,
+		people: peopleService, providers: registry, logger: logger, now: time.Now,
+	}
 }
 
 func (service *Service) Preview(ctx context.Context, personID, baselineAccountID string) (Plan, error) {

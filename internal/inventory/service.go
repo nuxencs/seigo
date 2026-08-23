@@ -21,8 +21,6 @@ var (
 	ErrScanInProgress    = errors.New("inventory scan is already in progress")
 )
 
-const maximumConcurrentInventoryReadsPerServer = 2
-
 type Repository interface {
 	ReplaceInventorySnapshots(context.Context, []AccountSnapshot) error
 	ListAccountItems(context.Context) ([]AccountItem, error)
@@ -346,7 +344,7 @@ func (service *Service) scanAcquired(ctx context.Context, output scanOutput) (vi
 				err              error
 			}
 			results := make([]accountResult, len(accesses))
-			semaphore := make(chan struct{}, maximumConcurrentInventoryReadsPerServer)
+			semaphore := make(chan struct{}, providers.MaximumConcurrentRequestsPerServer)
 			var waitGroup sync.WaitGroup
 			for index := range accesses {
 				waitGroup.Add(1)

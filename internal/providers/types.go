@@ -18,6 +18,10 @@ const (
 	Emby     Kind = "emby"
 )
 
+// MaximumConcurrentRequestsPerServer is the shared conservative pressure
+// limit for background provider work.
+const MaximumConcurrentRequestsPerServer = 2
+
 var ErrUnauthorized = errors.New("provider rejected the credential")
 
 type Endpoint struct {
@@ -128,7 +132,11 @@ type PlaybackReadRequest struct {
 }
 
 type ActiveSessionRequest struct {
-	Endpoint        Endpoint
+	Endpoint Endpoint
+}
+
+type ActiveSession struct {
+	RemoteItemID    string
 	AccountRemoteID string
 	AccountName     string
 }
@@ -165,7 +173,7 @@ type PlaybackReader interface {
 }
 
 type ActiveSessionReader interface {
-	ActiveItemIDs(context.Context, ActiveSessionRequest) (map[string]bool, error)
+	ActiveSessions(context.Context, ActiveSessionRequest) ([]ActiveSession, error)
 }
 
 type AccountCredentialProvisioner interface {

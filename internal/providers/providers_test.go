@@ -359,14 +359,15 @@ func TestMediaBrowserActiveSessionContract(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			adapter := NewMediaBrowserAdapter(kind, &http.Client{Timeout: time.Second})
-			active, err := adapter.ActiveItemIDs(context.Background(), ActiveSessionRequest{
-				Endpoint: Endpoint{BaseURL: server.URL, Token: "token"}, AccountRemoteID: "user",
+			active, err := adapter.ActiveSessions(context.Background(), ActiveSessionRequest{
+				Endpoint: Endpoint{BaseURL: server.URL, Token: "token"},
 			})
 			if err != nil {
-				t.Fatalf("ActiveItemIDs() error = %v", err)
+				t.Fatalf("ActiveSessions() error = %v", err)
 			}
-			if !active["active-item"] || active["other-item"] || len(active) != 1 {
-				t.Fatalf("ActiveItemIDs() = %#v", active)
+			if len(active) != 2 || active[0].RemoteItemID != "active-item" || active[0].AccountRemoteID != "user" ||
+				active[1].RemoteItemID != "other-item" || active[1].AccountRemoteID != "other" {
+				t.Fatalf("ActiveSessions() = %#v", active)
 			}
 		})
 	}
@@ -385,14 +386,15 @@ func TestPlexActiveSessionContract(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	adapter := NewPlexAdapter(&http.Client{Timeout: time.Second}, "https://plex.invalid")
-	active, err := adapter.ActiveItemIDs(context.Background(), ActiveSessionRequest{
-		Endpoint: Endpoint{BaseURL: server.URL, Token: "token"}, AccountName: "Alex",
+	active, err := adapter.ActiveSessions(context.Background(), ActiveSessionRequest{
+		Endpoint: Endpoint{BaseURL: server.URL, Token: "token"},
 	})
 	if err != nil {
-		t.Fatalf("ActiveItemIDs() error = %v", err)
+		t.Fatalf("ActiveSessions() error = %v", err)
 	}
-	if !active["active-item"] || active["other-item"] || len(active) != 1 {
-		t.Fatalf("ActiveItemIDs() = %#v", active)
+	if len(active) != 2 || active[0].RemoteItemID != "active-item" || active[0].AccountName != "Alex" ||
+		active[1].RemoteItemID != "other-item" || active[1].AccountName != "Sam" {
+		t.Fatalf("ActiveSessions() = %#v", active)
 	}
 }
 

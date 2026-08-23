@@ -229,7 +229,7 @@ func (adapter *MediaBrowserAdapter) ReadPlayback(ctx context.Context, request Pl
 	}, true, nil
 }
 
-func (adapter *MediaBrowserAdapter) ActiveItemIDs(ctx context.Context, request ActiveSessionRequest) (map[string]bool, error) {
+func (adapter *MediaBrowserAdapter) ActiveSessions(ctx context.Context, request ActiveSessionRequest) ([]ActiveSession, error) {
 	var response []struct {
 		UserID         string `json:"UserId"`
 		NowPlayingItem *struct {
@@ -239,10 +239,12 @@ func (adapter *MediaBrowserAdapter) ActiveItemIDs(ctx context.Context, request A
 	if err := adapter.client.getJSON(ctx, request.Endpoint, "/Sessions", &response); err != nil {
 		return nil, err
 	}
-	result := make(map[string]bool)
+	result := make([]ActiveSession, 0, len(response))
 	for _, session := range response {
-		if session.UserID == request.AccountRemoteID && session.NowPlayingItem != nil && session.NowPlayingItem.ID != "" {
-			result[session.NowPlayingItem.ID] = true
+		if session.NowPlayingItem != nil && session.NowPlayingItem.ID != "" {
+			result = append(result, ActiveSession{
+				RemoteItemID: session.NowPlayingItem.ID, AccountRemoteID: session.UserID,
+			})
 		}
 	}
 	return result, nil

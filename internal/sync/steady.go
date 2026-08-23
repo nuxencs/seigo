@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -20,6 +19,12 @@ const (
 var ErrConflictNotFound = errors.New("playback conflict not found")
 
 func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) {
+	service.steadyMu.Lock()
+	defer service.steadyMu.Unlock()
+	return service.reconcile(ctx)
+}
+
+func (service *Service) reconcile(ctx context.Context) (ReconcileReport, error) {
 	previous, err := service.repository.LatestObservedBySource(ctx)
 	if err != nil {
 		return ReconcileReport{}, err
@@ -32,6 +37,8 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 }
 
 func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefreshHint) (ReconcileReport, error) {
+	service.steadyMu.Lock()
+	defer service.steadyMu.Unlock()
 	updated, err := service.inventory.RefreshPlayback(ctx, inventory.PlaybackRefreshRequest{
 		ConnectionID: hint.ConnectionID, AccountRemoteID: hint.AccountRemoteID,
 		AccountName: hint.AccountName, RemoteItemID: hint.RemoteItemID,
@@ -40,7 +47,7 @@ func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefre
 		return ReconcileReport{}, err
 	}
 	if !updated {
-		return service.Reconcile(ctx)
+		return service.reconcile(ctx)
 	}
 	previous, err := service.repository.LatestObservedBySource(ctx)
 	if err != nil {
@@ -54,6 +61,8 @@ func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefre
 }
 
 func (service *Service) reconcileView(ctx context.Context, previous map[string]Observation, view inventory.PlaybackView) (ReconcileReport, error) {
+	propagation := newPropagationRun(service)
+	defer propagation.finish()
 	peopleList, err := service.people.List(ctx)
 	if err != nil {
 		return ReconcileReport{}, err
@@ -131,6 +140,7 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 		}
 	}
 
+	propagationBatches := make([]propagationBatch, 0, len(affected))
 	for groupKey, item := range affected {
 		open, err := service.repository.OpenConflictForCanonical(ctx, item.PersonID, item.CanonicalID)
 		if err != nil {
@@ -180,19 +190,23 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 		if err := service.repository.SavePlaybackProjection(ctx, winner, now); err != nil {
 			return report, err
 		}
-		partial, err := service.propagateItems(ctx, winner, destinations[groupKey])
-		if err != nil {
-			return report, err
-		}
-		report.Writes += partial.Writes
-		report.Active += partial.Active
-		report.Failed += partial.Failed
-		report.Issues = append(report.Issues, partial.Issues...)
+		propagation.prefetchSessions(ctx, winner, destinations[groupKey])
+		propagationBatches = append(propagationBatches, propagationBatch{winner: winner, items: destinations[groupKey]})
 	}
+	partial, err := propagation.propagateBatches(ctx, propagationBatches)
+	if err != nil {
+		return report, err
+	}
+	report.Writes += partial.Writes
+	report.Active += partial.Active
+	report.Failed += partial.Failed
+	report.Issues = append(report.Issues, partial.Issues...)
 	return report, nil
 }
 
 func (service *Service) ResolveConflict(ctx context.Context, conflictID, observationID string) (ReconcileReport, error) {
+	service.steadyMu.Lock()
+	defer service.steadyMu.Unlock()
 	conflict, err := service.repository.PlaybackConflict(ctx, conflictID)
 	if err != nil {
 		return ReconcileReport{}, err
@@ -229,103 +243,9 @@ func (service *Service) propagate(ctx context.Context, winner Observation, view 
 }
 
 func (service *Service) propagateItems(ctx context.Context, winner Observation, items []inventory.PlaybackItem) (ReconcileReport, error) {
-	report := ReconcileReport{}
-	activeByAccount := make(map[string]map[string]bool)
-	failedAccounts := make(map[string]bool)
-	for _, destination := range items {
-		if failedAccounts[destination.RemoteAccountID] ||
-			destination.RemoteAccountID == winner.RemoteAccountID ||
-			(destination.MatchStatus != inventory.MatchAutomatic && destination.MatchStatus != inventory.MatchManual) ||
-			playbackEqual(destination.Playback, winner.Playback) {
-			continue
-		}
-		key := id.Derive("propagation", winner.ID, destination.ID)
-		state, err := service.repository.PropagationState(ctx, key)
-		if err != nil {
-			return report, err
-		}
-		if state == "succeeded" {
-			continue
-		}
-		connection, account, endpoint, err := service.connections.InventoryAccess(ctx, destination.RemoteAccountID)
-		if err != nil {
-			failedAccounts[destination.RemoteAccountID] = true
-			report.Failed++
-			report.Issues = append(report.Issues, inventory.ScanIssue{
-				ConnectionID: destination.ConnectionID, ConnectionName: destination.ConnectionName,
-				AccountID: destination.RemoteAccountID, AccountName: destination.AccountName,
-				LibraryID: destination.LibraryID, Message: err.Error(),
-			})
-			continue
-		}
-		active, cached := activeByAccount[destination.RemoteAccountID]
-		if !cached {
-			reader, readerErr := service.providers.ActiveSessionReader(connection.Kind)
-			if readerErr != nil {
-				failedAccounts[destination.RemoteAccountID] = true
-				report.Failed++
-				report.Issues = append(report.Issues, inventory.ScanIssue{
-					ConnectionID: connection.ID, ConnectionName: connection.Name,
-					AccountID: account.ID, AccountName: account.Name,
-					LibraryID: destination.LibraryID, Message: readerErr.Error(),
-				})
-				continue
-			}
-			active, err = reader.ActiveItemIDs(ctx, providers.ActiveSessionRequest{Endpoint: endpoint, AccountRemoteID: account.RemoteID, AccountName: account.Name})
-			if err != nil {
-				failedAccounts[destination.RemoteAccountID] = true
-				report.Failed++
-				report.Issues = append(report.Issues, inventory.ScanIssue{
-					ConnectionID: connection.ID, ConnectionName: connection.Name,
-					AccountID: account.ID, AccountName: account.Name,
-					LibraryID: destination.LibraryID,
-					Message:   fmt.Sprintf("read active %s sessions: %v", connection.Kind, err),
-				})
-				continue
-			}
-			activeByAccount[destination.RemoteAccountID] = active
-		}
-		now := service.now().UTC()
-		if active[destination.RemoteID] {
-			if err := service.repository.SavePropagation(ctx, key, winner, destination.ID, "active", "Destination item is in an active session", now, nil); err != nil {
-				return report, err
-			}
-			report.Active++
-			continue
-		}
-		writer, err := service.providers.StateWriter(connection.Kind)
-		if err == nil {
-			err = writer.WritePlaybackState(ctx, providers.StateWriteRequest{
-				Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: destination.RemoteID,
-				PreviousStatus: destination.Playback.Status, Playback: winner.Playback,
-			})
-		}
-		if err != nil {
-			if saveErr := service.repository.SavePropagation(ctx, key, winner, destination.ID, "failed", err.Error(), now, nil); saveErr != nil {
-				return report, saveErr
-			}
-			report.Failed++
-			report.Issues = append(report.Issues, inventory.ScanIssue{
-				ConnectionID: connection.ID, ConnectionName: connection.Name,
-				AccountID: account.ID, AccountName: account.Name,
-				LibraryID: destination.LibraryID, Message: err.Error(),
-			})
-			continue
-		}
-		outboundFingerprint := id.Derive("outbound-observation", key)
-		outbound := Observation{
-			ID: id.Derive("observation", outboundFingerprint), PersonID: winner.PersonID, CanonicalID: winner.CanonicalID,
-			AccountItemID: destination.ID, RemoteAccountID: destination.RemoteAccountID, ProviderKind: destination.ProviderKind,
-			EventKind: "outbound", Playback: winner.Playback, ObservedAt: now, ActionAt: now,
-			TimeQuality: "outbound", ExplicitAction: false, Provenance: "propagated from observation " + winner.ID,
-			Fingerprint: outboundFingerprint,
-		}
-		if err := service.repository.SavePropagation(ctx, key, winner, destination.ID, "succeeded", "", now, &outbound); err != nil {
-			return report, err
-		}
-		report.Writes++
-	}
-	return report, nil
+	propagation := newPropagationRun(service)
+	defer propagation.finish()
+	return propagation.propagateItems(ctx, winner, items)
 }
 
 func playbackGroupKey(personID, canonicalID string) string {

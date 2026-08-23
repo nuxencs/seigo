@@ -290,7 +290,7 @@ func (adapter *PlexAdapter) ReadPlayback(ctx context.Context, request PlaybackRe
 	return plexPlayback(response.MediaContainer.Metadata[0]), true, nil
 }
 
-func (adapter *PlexAdapter) ActiveItemIDs(ctx context.Context, request ActiveSessionRequest) (map[string]bool, error) {
+func (adapter *PlexAdapter) ActiveSessions(ctx context.Context, request ActiveSessionRequest) ([]ActiveSession, error) {
 	var response struct {
 		MediaContainer struct {
 			Metadata []struct {
@@ -304,14 +304,14 @@ func (adapter *PlexAdapter) ActiveItemIDs(ctx context.Context, request ActiveSes
 	if err := adapter.serverClient.getJSON(ctx, request.Endpoint, "/status/sessions", &response); err != nil {
 		return nil, err
 	}
-	result := make(map[string]bool)
+	result := make([]ActiveSession, 0, len(response.MediaContainer.Metadata))
 	for _, session := range response.MediaContainer.Metadata {
 		if session.RatingKey == "" {
 			continue
 		}
-		if request.AccountName == "" || session.User.Title == "" || session.User.Title == request.AccountName {
-			result[session.RatingKey] = true
-		}
+		result = append(result, ActiveSession{
+			RemoteItemID: session.RatingKey, AccountName: session.User.Title,
+		})
 	}
 	return result, nil
 }

@@ -305,6 +305,24 @@ func (service *Service) InventoryAccess(ctx context.Context, accountID string) (
 	return connection, account, providers.Endpoint{BaseURL: connection.BaseURL, Token: token}, nil
 }
 
+// ConnectionAccess returns the connection credential. Account-specific
+// credentials must not be used for server-wide operations such as session
+// discovery because they can expose only that account's sessions.
+func (service *Service) ConnectionAccess(ctx context.Context, connectionID string) (Connection, providers.Endpoint, error) {
+	connection, err := service.repository.Connection(ctx, connectionID)
+	if err != nil {
+		return Connection{}, providers.Endpoint{}, err
+	}
+	if len(connection.EncryptedToken) == 0 {
+		return Connection{}, providers.Endpoint{}, ErrCredentialMissing
+	}
+	token, err := service.secrets.Open(connection.EncryptedToken, connectionPurpose(connection.ID))
+	if err != nil {
+		return Connection{}, providers.Endpoint{}, fmt.Errorf("open connection credential: %w", err)
+	}
+	return connection, providers.Endpoint{BaseURL: connection.BaseURL, Token: token}, nil
+}
+
 func (service *Service) buildSnapshot(ctx context.Context, connection Connection, token string) (Connection, error) {
 	adapter, err := service.providers.Adapter(connection.Kind)
 	if err != nil {
