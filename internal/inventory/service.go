@@ -31,6 +31,7 @@ type Repository interface {
 	ReplaceMatchResults(context.Context, MatchResult) error
 	CreateManualMatch(context.Context, string, string, time.Time) error
 	InventoryView(context.Context) (View, error)
+	PlaybackInventory(context.Context) (PlaybackView, error)
 	InventoryPage(context.Context, PageRequest) (Page, error)
 	MatchCandidate(context.Context, string) (Candidate, bool, error)
 	ListMatchConflicts(context.Context, int) ([]Candidate, error)
@@ -63,7 +64,16 @@ func (service *Service) Scan(ctx context.Context) (View, error) {
 	if !service.beginScan() {
 		return View{}, ErrScanInProgress
 	}
-	return service.scanAcquired(ctx)
+	view, _, err := service.scanAcquired(ctx, scanOutputFull)
+	return view, err
+}
+
+func (service *Service) ScanPlayback(ctx context.Context) (PlaybackView, error) {
+	if !service.beginScan() {
+		return PlaybackView{}, ErrScanInProgress
+	}
+	_, view, err := service.scanAcquired(ctx, scanOutputPlayback)
+	return view, err
 }
 
 func (service *Service) StartScan(ctx context.Context) (ScanStatus, error) {
@@ -71,7 +81,7 @@ func (service *Service) StartScan(ctx context.Context) (ScanStatus, error) {
 		return service.Status(), nil
 	}
 	go func() {
-		_, _ = service.scanAcquired(ctx)
+		_, _, _ = service.scanAcquired(ctx, scanOutputNone)
 	}()
 	return service.Status(), nil
 }
@@ -216,12 +226,21 @@ func (service *Service) beginScan() bool {
 	return true
 }
 
-func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr error) {
+type scanOutput int
+
+const (
+	scanOutputFull scanOutput = iota
+	scanOutputPlayback
+	scanOutputNone
+)
+
+func (service *Service) scanAcquired(ctx context.Context, output scanOutput) (view View, playbackView PlaybackView, scanErr error) {
 	scanStartedAt := time.Now()
 	providerMetrics := providers.NewRequestMetrics()
 	ctx = providers.WithRequestMetrics(ctx, providerMetrics)
 	var providerDuration, persistenceDuration, matchDuration, viewDuration time.Duration
 	var providerItemCount, snapshotCount int
+	issues := make([]ScanIssue, 0)
 	defer func() {
 		completedAt := service.now().UTC()
 		service.scanMu.Lock()
@@ -233,7 +252,7 @@ func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr er
 			service.scanStatus.State = "completed"
 			service.scanStatus.Error = ""
 		}
-		service.scanIssues = append([]ScanIssue(nil), view.Issues...)
+		service.scanIssues = append([]ScanIssue(nil), issues...)
 		service.scanMu.Unlock()
 		if service.logger != nil {
 			requestMetrics := providerMetrics.Snapshot()
@@ -250,7 +269,7 @@ func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr er
 				"view_ms", viewDuration.Milliseconds(),
 				"provider_items", providerItemCount,
 				"snapshots", snapshotCount,
-				"issues", len(view.Issues),
+				"issues", len(issues),
 			}
 			if scanErr != nil {
 				arguments = append(arguments, "error", scanErr)
@@ -263,14 +282,13 @@ func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr er
 
 	peopleList, err := service.people.List(ctx)
 	if err != nil {
-		return View{}, fmt.Errorf("list People for inventory: %w", err)
+		return View{}, PlaybackView{}, fmt.Errorf("list People for inventory: %w", err)
 	}
 	connectionsList, err := service.connections.List(ctx)
 	if err != nil {
-		return View{}, fmt.Errorf("list connections for inventory: %w", err)
+		return View{}, PlaybackView{}, fmt.Errorf("list connections for inventory: %w", err)
 	}
 	now := service.now().UTC()
-	issues := make([]ScanIssue, 0)
 	type mappedAccount struct {
 		personID string
 		account  connections.RemoteAccount
@@ -395,7 +413,7 @@ func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr er
 			if len(snapshots) > 0 {
 				persistenceStartedAt := time.Now()
 				if err := service.repository.ReplaceInventorySnapshots(ctx, snapshots); err != nil {
-					return View{}, fmt.Errorf("save inventory: %w", err)
+					return View{}, PlaybackView{}, fmt.Errorf("save inventory: %w", err)
 				}
 				persistenceDuration += time.Since(persistenceStartedAt)
 				snapshotCount += len(snapshots)
@@ -404,21 +422,31 @@ func (service *Service) scanAcquired(ctx context.Context) (view View, scanErr er
 	}
 	matchStartedAt := time.Now()
 	if err := service.rebuildMatches(ctx); err != nil {
-		return View{}, err
+		return View{}, PlaybackView{}, err
 	}
 	matchDuration = time.Since(matchStartedAt)
 	viewStartedAt := time.Now()
-	view, err = service.repository.InventoryView(ctx)
+	switch output {
+	case scanOutputFull:
+		view, err = service.repository.InventoryView(ctx)
+		view.Issues = issues
+	case scanOutputPlayback:
+		playbackView, err = service.repository.PlaybackInventory(ctx)
+		playbackView.Issues = issues
+	}
 	viewDuration = time.Since(viewStartedAt)
 	if err != nil {
-		return View{}, err
+		return View{}, PlaybackView{}, err
 	}
-	view.Issues = issues
-	return view, nil
+	return view, playbackView, nil
 }
 
 func (service *Service) View(ctx context.Context) (View, error) {
 	return service.repository.InventoryView(ctx)
+}
+
+func (service *Service) PlaybackView(ctx context.Context) (PlaybackView, error) {
+	return service.repository.PlaybackInventory(ctx)
 }
 
 func (service *Service) Summary(ctx context.Context) (Summary, error) {

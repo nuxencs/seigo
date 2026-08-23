@@ -438,6 +438,54 @@ func (store *Store) ListAccountItems(ctx context.Context) ([]inventory.AccountIt
 	return store.listAccountItems(ctx, store.accountItemSelect().OrderBy("account_mappings.person_id ASC", "account_items.id ASC"))
 }
 
+func (store *Store) PlaybackInventory(ctx context.Context) (inventory.PlaybackView, error) {
+	query, args, err := store.builder.Select(
+		"account_items.id", "account_mappings.person_id", "account_items.remote_account_id", "remote_accounts.name",
+		"server_items.library_id", "server_items.connection_id", "connections.name", "server_items.provider_kind",
+		"server_items.remote_id", "account_items.playback_status", "account_items.playback_position_ms",
+		"server_items.duration_ms", "account_items.last_played_at_unix",
+		"COALESCE(source_matches.canonical_id, '')", "COALESCE(source_matches.status, '')",
+	).From("account_items").
+		Join("server_items ON server_items.id = account_items.server_item_id").
+		Join("account_mappings ON account_mappings.remote_account_id = account_items.remote_account_id").
+		Join("remote_accounts ON remote_accounts.id = account_items.remote_account_id").
+		Join("connections ON connections.id = server_items.connection_id").
+		LeftJoin("source_matches ON source_matches.server_item_id = server_items.id").
+		OrderBy("account_mappings.person_id ASC", "account_items.id ASC").ToSql()
+	if err != nil {
+		return inventory.PlaybackView{}, fmt.Errorf("build playback inventory query: %w", err)
+	}
+	rows, err := store.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return inventory.PlaybackView{}, fmt.Errorf("query playback inventory: %w", err)
+	}
+	defer rows.Close()
+	items := make([]inventory.PlaybackItem, 0)
+	for rows.Next() {
+		var item inventory.PlaybackItem
+		var providerKind, playbackStatus string
+		var lastPlayedAt sql.NullInt64
+		if err := rows.Scan(
+			&item.ID, &item.PersonID, &item.RemoteAccountID, &item.AccountName,
+			&item.LibraryID, &item.ConnectionID, &item.ConnectionName, &providerKind,
+			&item.RemoteID, &playbackStatus, &item.Playback.PositionMS,
+			&item.Playback.DurationMS, &lastPlayedAt, &item.CanonicalID, &item.MatchStatus,
+		); err != nil {
+			return inventory.PlaybackView{}, fmt.Errorf("scan playback inventory: %w", err)
+		}
+		item.ProviderKind = providers.Kind(providerKind)
+		item.Playback.Status = providers.PlaybackStatus(playbackStatus)
+		if lastPlayedAt.Valid {
+			item.Playback.LastPlayedAt = time.Unix(lastPlayedAt.Int64, 0).UTC()
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return inventory.PlaybackView{}, fmt.Errorf("iterate playback inventory: %w", err)
+	}
+	return inventory.PlaybackView{Items: items}, nil
+}
+
 func (store *Store) accountItemSelect() sq.SelectBuilder {
 	return store.builder.Select(
 		"account_items.id", "server_items.id", "account_mappings.person_id", "people.name", "account_items.remote_account_id", "remote_accounts.name",

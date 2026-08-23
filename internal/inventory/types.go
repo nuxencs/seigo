@@ -153,6 +153,28 @@ type View struct {
 	Issues     []ScanIssue   `json:"issues,omitempty"`
 }
 
+// PlaybackItem contains only the inventory fields needed to reconcile current
+// playback state. It excludes media evidence and presentation metadata.
+type PlaybackItem struct {
+	ID              string
+	PersonID        string
+	RemoteAccountID string
+	AccountName     string
+	LibraryID       string
+	ConnectionID    string
+	ConnectionName  string
+	ProviderKind    providers.Kind
+	RemoteID        string
+	CanonicalID     string
+	MatchStatus     MatchStatus
+	Playback        providers.Playback
+}
+
+type PlaybackView struct {
+	Items  []PlaybackItem
+	Issues []ScanIssue
+}
+
 const (
 	DefaultPageSize = 50
 	MaximumPageSize = 200
@@ -252,11 +274,19 @@ type SummaryView struct {
 }
 
 func (view View) Available(item AccountItem) bool {
-	for _, issue := range view.Issues {
-		if issue.AccountID != item.RemoteAccountID {
+	return playbackAvailable(view.Issues, item.RemoteAccountID, item.LibraryID)
+}
+
+func (view PlaybackView) Available(item PlaybackItem) bool {
+	return playbackAvailable(view.Issues, item.RemoteAccountID, item.LibraryID)
+}
+
+func playbackAvailable(issues []ScanIssue, accountID, libraryID string) bool {
+	for _, issue := range issues {
+		if issue.AccountID != accountID {
 			continue
 		}
-		if issue.LibraryID == "" || issue.LibraryID == item.LibraryID {
+		if issue.LibraryID == "" || issue.LibraryID == libraryID {
 			return false
 		}
 	}

@@ -239,6 +239,14 @@ func testConnectionAndPeopleStore(t *testing.T, store *Store, now time.Time) {
 	if err != nil || len(updatedItems) != 1 || updatedItems[0].Playback.Status != providers.PlaybackInProgress || updatedItems[0].Playback.PositionMS != 45_000 {
 		t.Fatalf("updated account playback = %#v, %v", updatedItems, err)
 	}
+	playbackView, err := store.PlaybackInventory(context.Background())
+	if err != nil || len(playbackView.Items) != 2 {
+		t.Fatalf("PlaybackInventory() = %#v, %v", playbackView, err)
+	}
+	if playbackView.Items[0].ID != "source-1" || playbackView.Items[0].PersonID != personOne.ID ||
+		playbackView.Items[0].Playback.Status != providers.PlaybackInProgress || playbackView.Items[0].Playback.PositionMS != 45_000 {
+		t.Fatalf("PlaybackInventory() first item = %#v", playbackView.Items[0])
+	}
 	updated, err = store.UpdateAccountPlayback(context.Background(), accountOne.ID, connection.ID, "missing", providers.Playback{})
 	if err != nil || updated {
 		t.Fatalf("UpdateAccountPlayback(missing) = %t, %v", updated, err)

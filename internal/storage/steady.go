@@ -9,7 +9,6 @@ import (
 
 	sq "github.com/Masterminds/squirrel"
 
-	"github.com/nuxencs/seigo/internal/inventory"
 	"github.com/nuxencs/seigo/internal/providers"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
 )
@@ -204,7 +203,7 @@ func (store *Store) PropagationState(ctx context.Context, key string) (string, e
 	return state, nil
 }
 
-func (store *Store) SavePropagation(ctx context.Context, key string, source syncdomain.Observation, destination inventory.AccountItem, state, errorMessage string, at time.Time, outbound *syncdomain.Observation) error {
+func (store *Store) SavePropagation(ctx context.Context, key string, source syncdomain.Observation, destinationID, state, errorMessage string, at time.Time, outbound *syncdomain.Observation) error {
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin propagation result: %w", err)
@@ -212,7 +211,7 @@ func (store *Store) SavePropagation(ctx context.Context, key string, source sync
 	defer func() { _ = tx.Rollback() }()
 	query, args, err := store.builder.Insert("propagation_writes").Columns(
 		"idempotency_key", "source_observation_id", "destination_account_item_id", "state", "error_message", "attempted_at_unix",
-	).Values(key, source.ID, destination.ID, state, errorMessage, at.Unix()).Suffix(`ON CONFLICT (idempotency_key) DO UPDATE SET
+	).Values(key, source.ID, destinationID, state, errorMessage, at.Unix()).Suffix(`ON CONFLICT (idempotency_key) DO UPDATE SET
 		state = excluded.state, error_message = excluded.error_message, attempted_at_unix = excluded.attempted_at_unix`).ToSql()
 	if err != nil {
 		return fmt.Errorf("build propagation upsert: %w", err)

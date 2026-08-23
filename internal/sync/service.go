@@ -38,7 +38,7 @@ type Repository interface {
 	OpenConflictForCanonical(context.Context, string, string) (bool, error)
 	ResolvePlaybackConflict(context.Context, string, string, time.Time) error
 	PropagationState(context.Context, string) (string, error)
-	SavePropagation(context.Context, string, Observation, inventory.AccountItem, string, string, time.Time, *Observation) error
+	SavePropagation(context.Context, string, Observation, string, string, string, time.Time, *Observation) error
 	OpenPlaybackConflictCount(context.Context) (int, error)
 }
 

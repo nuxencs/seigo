@@ -24,7 +24,7 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 	if err != nil {
 		return ReconcileReport{}, err
 	}
-	view, err := service.inventory.Scan(ctx)
+	view, err := service.inventory.ScanPlayback(ctx)
 	if err != nil {
 		return ReconcileReport{}, err
 	}
@@ -46,14 +46,14 @@ func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefre
 	if err != nil {
 		return ReconcileReport{}, err
 	}
-	view, err := service.inventory.View(ctx)
+	view, err := service.inventory.PlaybackView(ctx)
 	if err != nil {
 		return ReconcileReport{}, err
 	}
 	return service.reconcileView(ctx, previous, view)
 }
 
-func (service *Service) reconcileView(ctx context.Context, previous map[string]Observation, view inventory.View) (ReconcileReport, error) {
+func (service *Service) reconcileView(ctx context.Context, previous map[string]Observation, view inventory.PlaybackView) (ReconcileReport, error) {
 	peopleList, err := service.people.List(ctx)
 	if err != nil {
 		return ReconcileReport{}, err
@@ -64,9 +64,9 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 	}
 	now := service.now().UTC()
 	report := ReconcileReport{Failed: len(view.Issues), Issues: append([]inventory.ScanIssue(nil), view.Issues...)}
-	affected := make(map[string]inventory.AccountItem)
-	destinations := make(map[string][]inventory.AccountItem)
-	pending := make(map[string]inventory.AccountItem)
+	affected := make(map[string]inventory.PlaybackItem)
+	destinations := make(map[string][]inventory.PlaybackItem)
+	pending := make(map[string]inventory.PlaybackItem)
 	for _, item := range view.Items {
 		if !view.Available(item) || !initialized[item.PersonID] || item.CanonicalID == "" ||
 			(item.MatchStatus != inventory.MatchAutomatic && item.MatchStatus != inventory.MatchManual) {
@@ -210,15 +210,15 @@ func (service *Service) ResolveConflict(ctx context.Context, conflictID, observa
 	if err := service.repository.SavePlaybackProjection(ctx, selected, now); err != nil {
 		return ReconcileReport{}, err
 	}
-	view, err := service.inventory.View(ctx)
+	view, err := service.inventory.PlaybackView(ctx)
 	if err != nil {
 		return ReconcileReport{}, err
 	}
 	return service.propagate(ctx, selected, view)
 }
 
-func (service *Service) propagate(ctx context.Context, winner Observation, view inventory.View) (ReconcileReport, error) {
-	items := make([]inventory.AccountItem, 0)
+func (service *Service) propagate(ctx context.Context, winner Observation, view inventory.PlaybackView) (ReconcileReport, error) {
+	items := make([]inventory.PlaybackItem, 0)
 	for _, item := range view.Items {
 		if view.Available(item) && item.PersonID == winner.PersonID && item.CanonicalID == winner.CanonicalID &&
 			(item.MatchStatus == inventory.MatchAutomatic || item.MatchStatus == inventory.MatchManual) {
@@ -228,7 +228,7 @@ func (service *Service) propagate(ctx context.Context, winner Observation, view 
 	return service.propagateItems(ctx, winner, items)
 }
 
-func (service *Service) propagateItems(ctx context.Context, winner Observation, items []inventory.AccountItem) (ReconcileReport, error) {
+func (service *Service) propagateItems(ctx context.Context, winner Observation, items []inventory.PlaybackItem) (ReconcileReport, error) {
 	report := ReconcileReport{}
 	activeByAccount := make(map[string]map[string]bool)
 	failedAccounts := make(map[string]bool)
@@ -287,7 +287,7 @@ func (service *Service) propagateItems(ctx context.Context, winner Observation, 
 		}
 		now := service.now().UTC()
 		if active[destination.RemoteID] {
-			if err := service.repository.SavePropagation(ctx, key, winner, destination, "active", "Destination item is in an active session", now, nil); err != nil {
+			if err := service.repository.SavePropagation(ctx, key, winner, destination.ID, "active", "Destination item is in an active session", now, nil); err != nil {
 				return report, err
 			}
 			report.Active++
@@ -301,7 +301,7 @@ func (service *Service) propagateItems(ctx context.Context, winner Observation, 
 			})
 		}
 		if err != nil {
-			if saveErr := service.repository.SavePropagation(ctx, key, winner, destination, "failed", err.Error(), now, nil); saveErr != nil {
+			if saveErr := service.repository.SavePropagation(ctx, key, winner, destination.ID, "failed", err.Error(), now, nil); saveErr != nil {
 				return report, saveErr
 			}
 			report.Failed++
@@ -320,7 +320,7 @@ func (service *Service) propagateItems(ctx context.Context, winner Observation, 
 			TimeQuality: "outbound", ExplicitAction: false, Provenance: "propagated from observation " + winner.ID,
 			Fingerprint: outboundFingerprint,
 		}
-		if err := service.repository.SavePropagation(ctx, key, winner, destination, "succeeded", "", now, &outbound); err != nil {
+		if err := service.repository.SavePropagation(ctx, key, winner, destination.ID, "succeeded", "", now, &outbound); err != nil {
 			return report, err
 		}
 		report.Writes++
@@ -332,7 +332,7 @@ func playbackGroupKey(personID, canonicalID string) string {
 	return personID + "\x00" + canonicalID
 }
 
-func playbackStatesDiffer(items []inventory.AccountItem) bool {
+func playbackStatesDiffer(items []inventory.PlaybackItem) bool {
 	if len(items) < 2 {
 		return false
 	}

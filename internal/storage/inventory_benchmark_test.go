@@ -53,3 +53,32 @@ func BenchmarkInventoryPages(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkInventoryViews(b *testing.B) {
+	databasePath := os.Getenv("SEIGO_BENCHMARK_DATABASE")
+	if databasePath == "" {
+		b.Skip("set SEIGO_BENCHMARK_DATABASE to an isolated SQLite database copy")
+	}
+	store, err := Open(context.Background(), "sqlite://"+databasePath)
+	if err != nil {
+		b.Fatalf("Open() error = %v", err)
+	}
+	b.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	benchmarks := []struct {
+		name string
+		run  func() error
+	}{
+		{name: "full", run: func() error { _, err := store.InventoryView(ctx); return err }},
+		{name: "playback", run: func() error { _, err := store.PlaybackInventory(ctx); return err }},
+	}
+	for _, benchmark := range benchmarks {
+		b.Run(benchmark.name, func(b *testing.B) {
+			for range b.N {
+				if err := benchmark.run(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

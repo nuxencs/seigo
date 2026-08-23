@@ -116,3 +116,49 @@ The runtime commit hook could not run because the available browser does not sup
 3. Add narrow Overview and Sync queries. The target is under 100 ms for Overview and a small summary response on every route.
 4. Move Activity merge and pagination into storage. Keep exact counts, then decide whether cursor navigation is needed at larger data sizes.
 5. Only then add bounded provider concurrency and streaming decode. This order improves speed without increasing media-server load before the local bottleneck is fixed.
+
+## Follow-up after commit `9f3faa4`
+
+Date: 2026-08-23
+
+The follow-up used the same 72,066-account-item SQLite data set. Provider base URLs in the isolated copy pointed to an unreachable loopback port. This kept the local matching, inventory-view, and reconciliation work representative without sending provider writes.
+
+### Process footprint
+
+| Measurement | Before | Compact playback snapshot | Change |
+|---|---:|---:|---:|
+| Peak physical memory | 236.1 MB | 168.7 MB | -28.5% |
+| Physical memory one second after scan | 233.4 MB | 132.5 MB | -43.2% |
+| Local reconciliation wall time | 2.01 s | 1.26 s | -37.1% |
+| Process CPU time | about 1.74 s | about 1.16 s | -33.3% |
+| Inventory output stage | 997 ms | 470 ms | -52.9% |
+
+The empty-database idle process used 13.7 MB of physical memory and reported 0.0 percent CPU in five one-second samples. A 128 MiB `GOMEMLIMIT` reduced the large-data peak to 163.8 MB before the code change, but increased CPU time from about 1.74 seconds to 4.13 seconds. A forced memory limit is not the default recommendation.
+
+The storage benchmark confirms the source of the reduction:
+
+| Inventory load | Time | Allocated bytes | Allocations |
+|---|---:|---:|---:|
+| Full UI view | 713 ms | 358.7 MB | 6,320,448 |
+| Playback snapshot | 409 ms | 138.3 MB | 2,106,700 |
+
+Automatic reconciliation now loads a compact playback snapshot. It excludes titles, paths, provider identity evidence, candidates, and aggregate summaries. Initial-sync previews retain the full view because the UI needs that evidence. Background scans do not build an unused view.
+
+### Binary size
+
+The native Darwin arm64 binary was 25,804,626 bytes with default Go debug data and 17,766,530 bytes with the release settings `CGO_ENABLED=0`, `-trimpath`, and `-ldflags="-s -w"`. The stripped binary was 6,698,497 bytes with gzip compression, a 31.2 percent raw-size reduction. GoReleaser already uses these settings. Local builds remain unstripped so normal development and debugging are unchanged.
+
+### Watch-state update audit
+
+Seigo synchronizes current playback state, not authoritative provider watch history or exact play counts. The append-only observation journal records what seigo observed and wrote for audit and conflict resolution.
+
+- Plex uses scrobble, unscrobble, and timeline endpoints. Plex does not accept the source `last_played_at` timestamp.
+- Jellyfin and Emby use played-item and user-data endpoints. Watched and in-progress writes include `last_played_at` when it is available.
+- Successful writes have stable idempotency keys. A repeated apply or reconciliation does not repeat the same logical write.
+- A provider echo within 10 minutes is recorded as confirmation, not a new explicit action.
+- Active playback blocks the destination write. The next reconciliation retries it.
+- A two-minute timing conflict requires an Operator decision.
+
+One semantic limit remains: playback equality ignores `last_played_at` when the status is already watched or unwatched. A rewatch propagates when seigo observes `watched -> in_progress -> watched`. If both polls miss the in-progress state, a later watched timestamp alone does not cause another provider write. Changing this would also change provider play counts and could create cross-provider timestamp echoes, so it needs an explicit product decision rather than a performance patch.
+
+The current database has 36,880 observed rows for 36,022 account items. Only 858 rows are older history for an already-observed source. `LatestObservedBySource` still reads all observed rows before keeping the newest row per source. This is not material at the current cardinality, but it is the next history-growth target if the journal becomes much larger.
