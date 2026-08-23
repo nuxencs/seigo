@@ -28,6 +28,8 @@ Select **Scan and match** on the Matches page. You can leave the page while the 
 
 Open Sync. Select the Person and the server account whose current state must seed the other mapped accounts. Review every proposed change. Apply the fixed plan only when it is correct.
 
+The apply operation does not change an item that is active on its destination server. The plan remains failed and retryable until all provider writes succeed and no destination item is active. A retry skips mutations that already succeeded.
+
 The starting server is used once. After initialization, no server remains authoritative. The newest explicit action wins.
 
 ## 7. Enable automation

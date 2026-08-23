@@ -90,7 +90,7 @@ func TestPropagationRunFetchesActiveSessionsOncePerServer(t *testing.T) {
 	}
 	var connectionReads atomic.Int32
 	connectionService := connections.NewService(connectionRepository{connection: connection, reads: &connectionReads}, registry, secretManager)
-	run := newPropagationRun(&Service{connections: connectionService, providers: registry})
+	run := newPropagationRun(&Service{connections: connectionService, providers: registry}, "test")
 
 	var calls stdsync.WaitGroup
 	calls.Add(8)

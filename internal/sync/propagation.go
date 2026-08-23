@@ -43,8 +43,9 @@ type propagationMetrics struct {
 }
 
 type propagationRun struct {
-	service *Service
-	started time.Time
+	service   *Service
+	operation string
+	started   time.Time
 
 	accessMu         stdsync.Mutex
 	accountAccess    map[string]func() (propagationAccess, error)
@@ -67,9 +68,9 @@ type propagationJob struct {
 	destination inventory.PlaybackItem
 }
 
-func newPropagationRun(service *Service) *propagationRun {
+func newPropagationRun(service *Service, operation string) *propagationRun {
 	return &propagationRun{
-		service: service, started: time.Now(),
+		service: service, operation: operation, started: time.Now(),
 		accountAccess:    make(map[string]func() (propagationAccess, error)),
 		connectionAccess: make(map[string]func() (connectionAccess, error)),
 		sessions:         make(map[string]func() ([]providers.ActiveSession, error)),
@@ -95,6 +96,7 @@ func (run *propagationRun) finish() {
 		return
 	}
 	run.service.logger.Info("playback propagation completed",
+		"operation", run.operation,
 		"duration_ms", time.Since(run.started).Milliseconds(),
 		"active_session_fetches", sessionFetches,
 		"active_session_total_ms", sessionDuration.Milliseconds(),
@@ -153,22 +155,10 @@ func (run *propagationRun) propagateBatches(ctx context.Context, batches []propa
 
 	results := make([]ReconcileReport, len(jobsList))
 	errorsByDestination := make([]error, len(jobsList))
-	jobs := make(chan int)
-	workers := min(len(jobsList), maximumConcurrentPropagationDestinations)
-	var group stdsync.WaitGroup
-	for range workers {
-		group.Go(func() {
-			for index := range jobs {
-				job := jobsList[index]
-				results[index], errorsByDestination[index] = run.propagateDestination(ctx, job.winner, job.destination)
-			}
-		})
-	}
-	for index := range jobsList {
-		jobs <- index
-	}
-	close(jobs)
-	group.Wait()
+	run.parallel(len(jobsList), func(index int) {
+		job := jobsList[index]
+		results[index], errorsByDestination[index] = run.propagateDestination(ctx, job.winner, job.destination)
+	})
 
 	report := ReconcileReport{}
 	var firstErr error
@@ -182,6 +172,24 @@ func (run *propagationRun) propagateBatches(ctx context.Context, batches []propa
 		}
 	}
 	return report, firstErr
+}
+
+func (run *propagationRun) parallel(count int, operation func(int)) {
+	jobs := make(chan int)
+	workers := min(count, maximumConcurrentPropagationDestinations)
+	var group stdsync.WaitGroup
+	for range workers {
+		group.Go(func() {
+			for index := range jobs {
+				operation(index)
+			}
+		})
+	}
+	for index := range count {
+		jobs <- index
+	}
+	close(jobs)
+	group.Wait()
 }
 
 func (run *propagationRun) propagateDestination(ctx context.Context, winner Observation, destination inventory.PlaybackItem) (ReconcileReport, error) {

@@ -19,8 +19,8 @@ const (
 var ErrConflictNotFound = errors.New("playback conflict not found")
 
 func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) {
-	service.steadyMu.Lock()
-	defer service.steadyMu.Unlock()
+	service.operationMu.Lock()
+	defer service.operationMu.Unlock()
 	return service.reconcile(ctx)
 }
 
@@ -37,8 +37,8 @@ func (service *Service) reconcile(ctx context.Context) (ReconcileReport, error) 
 }
 
 func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefreshHint) (ReconcileReport, error) {
-	service.steadyMu.Lock()
-	defer service.steadyMu.Unlock()
+	service.operationMu.Lock()
+	defer service.operationMu.Unlock()
 	updated, err := service.inventory.RefreshPlayback(ctx, inventory.PlaybackRefreshRequest{
 		ConnectionID: hint.ConnectionID, AccountRemoteID: hint.AccountRemoteID,
 		AccountName: hint.AccountName, RemoteItemID: hint.RemoteItemID,
@@ -61,7 +61,7 @@ func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefre
 }
 
 func (service *Service) reconcileView(ctx context.Context, previous map[string]Observation, view inventory.PlaybackView) (ReconcileReport, error) {
-	propagation := newPropagationRun(service)
+	propagation := newPropagationRun(service, "reconciliation")
 	defer propagation.finish()
 	peopleList, err := service.people.List(ctx)
 	if err != nil {
@@ -205,8 +205,8 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 }
 
 func (service *Service) ResolveConflict(ctx context.Context, conflictID, observationID string) (ReconcileReport, error) {
-	service.steadyMu.Lock()
-	defer service.steadyMu.Unlock()
+	service.operationMu.Lock()
+	defer service.operationMu.Unlock()
 	conflict, err := service.repository.PlaybackConflict(ctx, conflictID)
 	if err != nil {
 		return ReconcileReport{}, err
@@ -243,7 +243,7 @@ func (service *Service) propagate(ctx context.Context, winner Observation, view 
 }
 
 func (service *Service) propagateItems(ctx context.Context, winner Observation, items []inventory.PlaybackItem) (ReconcileReport, error) {
-	propagation := newPropagationRun(service)
+	propagation := newPropagationRun(service, "reconciliation")
 	defer propagation.finish()
 	return propagation.propagateItems(ctx, winner, items)
 }

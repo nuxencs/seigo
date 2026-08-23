@@ -283,6 +283,112 @@ func TestReconcilePropagatesIndependentDestinationsConcurrently(t *testing.T) {
 	}
 }
 
+func TestApplyPropagatesInitialSyncConcurrently(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "seigo.db"))
+	if err != nil {
+		t.Fatalf("storage.Open() error = %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	secretManager, err := secrets.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatalf("secrets.LoadOrCreate() error = %v", err)
+	}
+	adapter := &parallelSyncAdapter{
+		syncFixtureAdapter: syncFixtureAdapter{states: map[string]providers.Playback{}, active: map[string]bool{}},
+		writeBarrier:       make(chan struct{}),
+		writeBarrierTarget: 2,
+		writeErrors:        make(map[string]error),
+	}
+	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
+	connectionService := connections.NewService(store, registry, secretManager)
+	peopleService := people.NewService(store)
+	inventoryService := inventory.NewService(store, connectionService, peopleService, registry)
+	syncService := syncdomain.NewService(store, inventoryService, connectionService, peopleService, registry)
+
+	connectionURLs := []string{
+		"http://source.test",
+		"http://destination-one.test",
+		"http://destination-two.test",
+		"http://destination-three.test",
+		"http://destination-four.test",
+	}
+	connectionsList := make([]connections.Connection, 0, len(connectionURLs))
+	for index, baseURL := range connectionURLs {
+		state := providers.Playback{Status: providers.PlaybackUnwatched, DurationMS: 6_960_000}
+		if index == 0 {
+			state.Status = providers.PlaybackWatched
+			state.LastPlayedAt = time.Now().UTC().Add(-time.Minute)
+		}
+		adapter.states[baseURL] = state
+		connection, createErr := connectionService.Create(ctx, connections.CreateInput{
+			Kind: providers.Jellyfin, Name: baseURL, BaseURL: baseURL, Token: "token",
+		})
+		if createErr != nil {
+			t.Fatalf("Create(%s) error = %v", baseURL, createErr)
+		}
+		connectionsList = append(connectionsList, connection)
+	}
+	person, err := peopleService.Create(ctx, "Alex")
+	if err != nil {
+		t.Fatalf("Create(Person) error = %v", err)
+	}
+	for _, connection := range connectionsList {
+		if _, err := peopleService.MapAccount(ctx, person.ID, connection.Accounts[0].ID); err != nil {
+			t.Fatalf("MapAccount(%s) error = %v", connection.Name, err)
+		}
+	}
+	if _, err := inventoryService.Scan(ctx); err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	plan, err := syncService.Preview(ctx, person.ID, connectionsList[0].Accounts[0].ID)
+	if err != nil {
+		t.Fatalf("Preview() error = %v", err)
+	}
+	if plan.MutationCount != 4 {
+		t.Fatalf("Preview() mutation count = %d, want 4", plan.MutationCount)
+	}
+	adapter.mu.Lock()
+	adapter.active[connectionURLs[1]] = true
+	adapter.writeErrors[connectionURLs[2]] = errors.New("provider unavailable")
+	adapter.mu.Unlock()
+	first, err := syncService.Apply(ctx, plan.ID)
+	if err != nil || first.Status != syncdomain.PlanFailed {
+		t.Fatalf("Apply(partial failure) = %#v, %v", first, err)
+	}
+	if writes := adapter.writes.Load(); writes != 2 {
+		t.Fatalf("provider writes after partial failure = %d, want 2", writes)
+	}
+	if maximum := adapter.maximumWrites.Load(); maximum < 2 {
+		t.Fatalf("maximum concurrent initial-sync writes = %d, want at least 2", maximum)
+	}
+	if reads := adapter.sessionReads.Load(); reads != 4 {
+		t.Fatalf("active-session reads after first apply = %d, want 4", reads)
+	}
+	peopleList, err := peopleService.List(ctx)
+	if err != nil || len(peopleList) != 1 || peopleList[0].InitializedAt != nil {
+		t.Fatalf("Person after partial failure = %#v, %v", peopleList, err)
+	}
+	adapter.mu.Lock()
+	adapter.active[connectionURLs[1]] = false
+	delete(adapter.writeErrors, connectionURLs[2])
+	adapter.mu.Unlock()
+	applied, err := syncService.Apply(ctx, plan.ID)
+	if err != nil || applied.Status != syncdomain.PlanApplied {
+		t.Fatalf("Apply(retry) = %#v, %v", applied, err)
+	}
+	if writes := adapter.writes.Load(); writes != 4 {
+		t.Fatalf("provider writes after retry = %d, want 4", writes)
+	}
+	if reads := adapter.sessionReads.Load(); reads != 6 {
+		t.Fatalf("active-session reads after retry = %d, want 6", reads)
+	}
+	peopleList, err = peopleService.List(ctx)
+	if err != nil || len(peopleList) != 1 || peopleList[0].InitializedAt == nil {
+		t.Fatalf("Person after successful retry = %#v, %v", peopleList, err)
+	}
+}
+
 func testProviderSyncScenario(t *testing.T, kind providers.Kind) {
 	t.Helper()
 	ctx := context.Background()

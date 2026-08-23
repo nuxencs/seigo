@@ -52,7 +52,7 @@ type Service struct {
 	providers   *providers.Registry
 	logger      *slog.Logger
 	now         func() time.Time
-	steadyMu    stdsync.Mutex
+	operationMu stdsync.Mutex
 }
 
 func NewService(repository Repository, inventoryService *inventory.Service, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry, loggers ...*slog.Logger) *Service {
@@ -152,6 +152,8 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 }
 
 func (service *Service) Apply(ctx context.Context, planID string) (Plan, error) {
+	service.operationMu.Lock()
+	defer service.operationMu.Unlock()
 	plan, err := service.repository.SyncPlan(ctx, planID)
 	if err != nil {
 		return Plan{}, err
@@ -163,34 +165,21 @@ func (service *Service) Apply(ctx context.Context, planID string) (Plan, error) 
 	if err := service.repository.SetPlanStatus(ctx, plan.ID, PlanApplying, now); err != nil {
 		return Plan{}, err
 	}
+	propagation := newPropagationRun(service, "initial_sync")
+	defer propagation.finish()
+	results := make([]mutationApplyResult, len(plan.Mutations))
+	propagation.parallel(len(plan.Mutations), func(index int) {
+		mutation := plan.Mutations[index]
+		if mutation.State != MutationSucceeded {
+			results[index] = propagation.applyMutation(ctx, plan, mutation)
+		}
+	})
 	failed := false
-	for _, mutation := range plan.Mutations {
-		if mutation.State == MutationSucceeded {
-			continue
+	for _, result := range results {
+		if result.err != nil {
+			return Plan{}, result.err
 		}
-		_, account, endpoint, err := service.connections.InventoryAccess(ctx, mutation.Destination.RemoteAccountID)
-		if err == nil {
-			var writer providers.StateWriter
-			writer, err = service.providers.StateWriter(mutation.Destination.ProviderKind)
-			if err == nil {
-				err = writer.WritePlaybackState(ctx, providers.StateWriteRequest{
-					Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: mutation.Destination.RemoteID,
-					PreviousStatus: mutation.From.Status, Playback: mutation.To,
-				})
-			}
-		}
-		appliedAt := service.now().UTC()
-		if err != nil {
-			failed = true
-			if saveErr := service.repository.SetMutationResult(ctx, mutation.ID, MutationFailed, err.Error(), appliedAt, nil); saveErr != nil {
-				return Plan{}, saveErr
-			}
-			continue
-		}
-		observation := outboundMutation(plan, mutation, appliedAt)
-		if err := service.repository.SetMutationResult(ctx, mutation.ID, MutationSucceeded, "", appliedAt, &observation); err != nil {
-			return Plan{}, err
-		}
+		failed = failed || result.failed
 	}
 	finishedAt := service.now().UTC()
 	status := PlanApplied
@@ -206,6 +195,44 @@ func (service *Service) Apply(ctx context.Context, planID string) (Plan, error) 
 		}
 	}
 	return service.repository.SyncPlan(ctx, plan.ID)
+}
+
+type mutationApplyResult struct {
+	failed bool
+	err    error
+}
+
+func (run *propagationRun) applyMutation(ctx context.Context, plan Plan, mutation Mutation) mutationApplyResult {
+	access, err := run.inventoryAccess(ctx, mutation.Destination.RemoteAccountID)
+	if err == nil {
+		var sessions []providers.ActiveSession
+		sessions, err = run.activeSessions(ctx, access.connection.ID, access.connection.Kind)
+		if err != nil {
+			err = fmt.Errorf("read active %s sessions: %w", access.connection.Kind, err)
+		} else if activeSessionMatches(access.connection.Kind, sessions, access.account, mutation.Destination.RemoteID) {
+			err = errors.New("destination item is in an active session")
+		} else {
+			var writer providers.StateWriter
+			writer, err = run.service.providers.StateWriter(access.connection.Kind)
+			if err == nil {
+				err = run.providerRequest(ctx, access.connection.ID, false, func() error {
+					return writer.WritePlaybackState(ctx, providers.StateWriteRequest{
+						Endpoint: access.endpoint, AccountRemoteID: access.account.RemoteID,
+						RemoteItemID:   mutation.Destination.RemoteID,
+						PreviousStatus: mutation.From.Status, Playback: mutation.To,
+					})
+				})
+			}
+		}
+	}
+	appliedAt := run.service.now().UTC()
+	if err != nil {
+		saveErr := run.service.repository.SetMutationResult(ctx, mutation.ID, MutationFailed, err.Error(), appliedAt, nil)
+		return mutationApplyResult{failed: true, err: saveErr}
+	}
+	observation := outboundMutation(plan, mutation, appliedAt)
+	err = run.service.repository.SetMutationResult(ctx, mutation.ID, MutationSucceeded, "", appliedAt, &observation)
+	return mutationApplyResult{err: err}
 }
 
 func (service *Service) View(ctx context.Context) (View, error) {
