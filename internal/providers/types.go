@@ -23,26 +23,9 @@ const (
 	// reads used by background inventory scans.
 	MaximumConcurrentInventoryRequestsPerServer = 2
 	// MaximumConcurrentStateWrites bounds playback propagation across all
-	// servers. Per-provider limits can be lower.
-	MaximumConcurrentStateWrites                  = 16
-	maximumConcurrentJellyfinStateWritesPerServer = 8
+	// servers and on each physical server.
+	MaximumConcurrentStateWrites = 16
 )
-
-// MaximumConcurrentStateWritesPerServer returns the measured safe write limit
-// for one physical server. Emby retains the conservative inventory limit until
-// it has equivalent live measurements.
-func MaximumConcurrentStateWritesPerServer(kind Kind) int {
-	switch kind {
-	case Plex:
-		return MaximumConcurrentStateWrites
-	case Jellyfin:
-		return maximumConcurrentJellyfinStateWritesPerServer
-	case Emby:
-		return MaximumConcurrentInventoryRequestsPerServer
-	default:
-		return MaximumConcurrentInventoryRequestsPerServer
-	}
-}
 
 var ErrUnauthorized = errors.New("provider rejected the credential")
 

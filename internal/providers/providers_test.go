@@ -12,27 +12,11 @@ import (
 	"time"
 )
 
-func TestStateWriteConcurrencyUsesMeasuredProviderLimits(t *testing.T) {
+func TestStateWriteConcurrencyUsesMeasuredLimit(t *testing.T) {
 	t.Parallel()
 
 	if MaximumConcurrentStateWrites != 16 {
 		t.Fatalf("MaximumConcurrentStateWrites = %d, want 16", MaximumConcurrentStateWrites)
-	}
-	tests := []struct {
-		kind Kind
-		want int
-	}{
-		{kind: Plex, want: 16},
-		{kind: Jellyfin, want: 8},
-		{kind: Emby, want: 2},
-	}
-	for _, test := range tests {
-		t.Run(string(test.kind), func(t *testing.T) {
-			t.Parallel()
-			if got := MaximumConcurrentStateWritesPerServer(test.kind); got != test.want {
-				t.Fatalf("MaximumConcurrentStateWritesPerServer(%s) = %d, want %d", test.kind, got, test.want)
-			}
-		})
 	}
 }
 

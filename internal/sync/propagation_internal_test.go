@@ -30,10 +30,8 @@ func TestPropagationRunUsesProviderStateWriteLimits(t *testing.T) {
 	if got := cap(run.providerSlots); got != providers.MaximumConcurrentStateWrites {
 		t.Fatalf("global provider write limit = %d, want %d", got, providers.MaximumConcurrentStateWrites)
 	}
-	for _, kind := range []providers.Kind{providers.Plex, providers.Jellyfin, providers.Emby} {
-		if got, want := cap(run.serverSlot(string(kind), kind)), providers.MaximumConcurrentStateWritesPerServer(kind); got != want {
-			t.Errorf("%s server write limit = %d, want %d", kind, got, want)
-		}
+	if got := cap(run.serverSlot("server")); got != providers.MaximumConcurrentStateWrites {
+		t.Fatalf("server write limit = %d, want %d", got, providers.MaximumConcurrentStateWrites)
 	}
 }
 
