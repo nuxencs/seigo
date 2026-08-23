@@ -5,11 +5,10 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"io"
-	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/nuxencs/seigo/internal/inventory"
 	"github.com/nuxencs/seigo/internal/secrets"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
+	"github.com/rs/zerolog"
 )
 
 type testRepository struct {
@@ -132,7 +132,7 @@ func TestStartChecksImmediatelyAndKeepsOnePendingTrigger(t *testing.T) {
 	t.Cleanup(cancel)
 	repository := newTestRepository()
 	reconciler := &blockingReconciler{started: make(chan struct{}, 2), release: make(chan struct{}, 2)}
-	service := NewService(repository, reconciler, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	service := NewService(repository, reconciler, nil, nil, zerolog.Nop())
 
 	if err := service.Start(ctx); err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -226,10 +226,11 @@ func TestPendingWebhookHintsCoalesceByItem(t *testing.T) {
 
 func TestPartialFailureProducesDegradedStatus(t *testing.T) {
 	repository := newTestRepository()
+	var logs bytes.Buffer
 	service := NewService(repository, resultReconciler{report: syncdomain.ReconcileReport{
 		Failed: 1,
 		Issues: []inventory.ScanIssue{{ConnectionName: "Jellyfin", Message: "server is offline"}},
-	}}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}}, nil, nil, zerolog.New(&logs))
 
 	run, err := service.Run(context.Background(), TriggerManual)
 	if err != nil {
@@ -244,6 +245,12 @@ func TestPartialFailureProducesDegradedStatus(t *testing.T) {
 	}
 	if status.State != "degraded" || status.Failed != 1 || status.LastSuccessAt == nil {
 		t.Fatalf("Status() = %#v", status)
+	}
+	if output := logs.String(); !strings.Contains(output, `"message":"automated synchronization started"`) ||
+		!strings.Contains(output, `"message":"automated synchronization completed"`) ||
+		!strings.Contains(output, `"state":"degraded"`) ||
+		!strings.Contains(output, `"error_message":"Jellyfin: server is offline"`) {
+		t.Fatalf("automation lifecycle logs = %q", output)
 	}
 }
 
@@ -274,7 +281,7 @@ func TestProblemNotificationUsesConfiguredThreshold(t *testing.T) {
 	}
 	service := NewService(repository, resultReconciler{report: syncdomain.ReconcileReport{
 		Failed: 1, Issues: []inventory.ScanIssue{{ConnectionName: "Plex", Message: "server is offline"}},
-	}}, nil, secretManager, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}}, nil, secretManager, zerolog.Nop())
 	ctx, cancel := context.WithCancel(context.Background())
 	service.lifecycleCtx = ctx
 	t.Cleanup(cancel)

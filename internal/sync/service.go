@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	stdsync "sync"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/nuxencs/seigo/internal/inventory"
 	"github.com/nuxencs/seigo/internal/people"
 	"github.com/nuxencs/seigo/internal/providers"
+	"github.com/rs/zerolog"
 )
 
 var (
@@ -50,16 +50,13 @@ type Service struct {
 	connections *connections.Service
 	people      *people.Service
 	providers   *providers.Registry
-	logger      *slog.Logger
+	logger      zerolog.Logger
 	now         func() time.Time
 	operationMu stdsync.Mutex
 }
 
-func NewService(repository Repository, inventoryService *inventory.Service, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry, loggers ...*slog.Logger) *Service {
-	var logger *slog.Logger
-	if len(loggers) > 0 {
-		logger = loggers[0]
-	}
+func NewService(repository Repository, inventoryService *inventory.Service, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry, logger zerolog.Logger) *Service {
+	logger = logger.With().Str("component", "sync").Logger()
 	return &Service{
 		repository: repository, inventory: inventoryService, connections: connectionService,
 		people: peopleService, providers: registry, logger: logger, now: time.Now,
@@ -148,12 +145,55 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 		return Plan{}, fmt.Errorf("save sync preview: %w", err)
 	}
 	plan.MutationCount = len(plan.Mutations)
+	service.logger.Info().
+		Str("plan_id", plan.ID).
+		Str("person_id", plan.PersonID).
+		Str("baseline_account_id", plan.BaselineAccountID).
+		Int("mutations", plan.MutationCount).
+		Int("observations", len(observations)).
+		Msg("initial synchronization preview created")
 	return plan, nil
 }
 
-func (service *Service) Apply(ctx context.Context, planID string) (Plan, error) {
+func (service *Service) Apply(ctx context.Context, planID string) (result Plan, applyErr error) {
 	service.operationMu.Lock()
 	defer service.operationMu.Unlock()
+	startedAt := time.Now()
+	started := false
+	mutationCount := 0
+	personID := ""
+	defer func() {
+		if !started {
+			return
+		}
+		event := service.logger.Info()
+		message := "initial synchronization completed"
+		if applyErr != nil {
+			event = service.logger.Error().Err(applyErr)
+			message = "initial synchronization failed"
+		} else if result.Status == PlanFailed {
+			event = service.logger.Warn()
+		}
+		succeeded := 0
+		failed := 0
+		for _, mutation := range result.Mutations {
+			switch mutation.State {
+			case MutationSucceeded:
+				succeeded++
+			case MutationFailed:
+				failed++
+			}
+		}
+		event.
+			Str("plan_id", planID).
+			Str("person_id", personID).
+			Str("status", string(result.Status)).
+			Int("mutations", mutationCount).
+			Int("succeeded", succeeded).
+			Int("failed", failed).
+			Int64("duration_ms", time.Since(startedAt).Milliseconds()).
+			Msg(message)
+	}()
 	plan, err := service.repository.SyncPlan(ctx, planID)
 	if err != nil {
 		return Plan{}, err
@@ -161,6 +201,14 @@ func (service *Service) Apply(ctx context.Context, planID string) (Plan, error) 
 	if plan.Status == PlanApplied {
 		return plan, nil
 	}
+	started = true
+	mutationCount = len(plan.Mutations)
+	personID = plan.PersonID
+	service.logger.Info().
+		Str("plan_id", plan.ID).
+		Str("person_id", plan.PersonID).
+		Int("mutations", mutationCount).
+		Msg("initial synchronization started")
 	now := service.now().UTC()
 	if err := service.repository.SetPlanStatus(ctx, plan.ID, PlanApplying, now); err != nil {
 		return Plan{}, err

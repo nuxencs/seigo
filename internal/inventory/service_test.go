@@ -1,6 +1,7 @@
 package inventory_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/nuxencs/seigo/internal/providers"
 	"github.com/nuxencs/seigo/internal/secrets"
 	"github.com/nuxencs/seigo/internal/storage"
+	"github.com/rs/zerolog"
 )
 
 type partialAdapter struct{}
@@ -125,7 +127,8 @@ func TestScanContinuesWhenOneServerIsUnavailable(t *testing.T) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: partialAdapter{}})
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
-	service := inventory.NewService(store, connectionService, peopleService, registry)
+	var logs bytes.Buffer
+	service := inventory.NewService(store, connectionService, peopleService, registry, zerolog.New(&logs))
 
 	healthy, err := connectionService.Create(ctx, connections.CreateInput{Kind: providers.Jellyfin, Name: "Healthy", BaseURL: "http://healthy.test", Token: "token"})
 	if err != nil {
@@ -159,6 +162,11 @@ func TestScanContinuesWhenOneServerIsUnavailable(t *testing.T) {
 	if view.Available(inventory.AccountItem{RemoteAccountID: offline.Accounts[0].ID, LibraryID: offline.Libraries[0].ID}) {
 		t.Fatal("offline item was marked available")
 	}
+	if output := logs.String(); !strings.Contains(output, `"message":"inventory scan started"`) ||
+		!strings.Contains(output, `"message":"inventory scan completed"`) || !strings.Contains(output, `"mode":"full"`) ||
+		!strings.Contains(output, `"issue_summary":"Offline:`) || !strings.Contains(output, `server is offline`) {
+		t.Fatalf("inventory lifecycle logs = %q", output)
+	}
 }
 
 func TestRefreshPlaybackUpdatesOneKnownAccountItem(t *testing.T) {
@@ -177,7 +185,7 @@ func TestRefreshPlaybackUpdatesOneKnownAccountItem(t *testing.T) {
 	})
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
-	service := inventory.NewService(store, connectionService, peopleService, registry)
+	service := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
 	connection, err := connectionService.Create(ctx, connections.CreateInput{
 		Kind: providers.Jellyfin, Name: "Server", BaseURL: "http://server.test", Token: "token",
 	})
@@ -221,7 +229,7 @@ func TestStartedScanRemainsVisibleAcrossPageRequests(t *testing.T) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
-	service := inventory.NewService(store, connectionService, peopleService, registry)
+	service := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
 	connection, err := connectionService.Create(ctx, connections.CreateInput{
 		Kind: providers.Jellyfin, Name: "Server", BaseURL: "http://server.test", Token: "token",
 	})
@@ -282,7 +290,7 @@ func TestScanLimitsConcurrentReadsPerServer(t *testing.T) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
-	service := inventory.NewService(store, connectionService, peopleService, registry)
+	service := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
 	connection, err := connectionService.Create(ctx, connections.CreateInput{
 		Kind: providers.Jellyfin, Name: "Server", BaseURL: "http://server.test", Token: "token",
 	})

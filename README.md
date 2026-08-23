@@ -81,8 +81,11 @@ Bun is the repository package manager. Do not replace it with npm, pnpm, or Yarn
 | `SEIGO_SECRET_KEY_FILE` | `./seigo.key` | AES-256 credential key file |
 | `SEIGO_SESSION_TTL` | `168h` | Administrator session life, from 1 hour to 30 days |
 | `SEIGO_COOKIE_SECURE` | `false` | Require HTTPS for the session cookie |
+| `SEIGO_LOG_LEVEL` | `info` | Minimum structured log level: `trace`, `debug`, `info`, `warn`, `error`, `fatal`, `panic`, or `disabled` |
 
 Check and full-scan intervals are runtime settings in the UI. Defaults are 30 minutes and 24 hours. The UI enforces safe minimum and maximum values. Problem notifications are off by default and can be sent after 1 to 10 failed checks.
+
+`seigo` writes JSON logs to standard output. Set `SEIGO_LOG_LEVEL=debug` to include successful HTTP request logs. Client and server error requests are logged at `warn` and `error`. Webhook credentials are redacted from logged paths.
 
 The unauthenticated `GET /api/v1/health/live` endpoint reports process health. `GET /api/v1/health` and `GET /api/v1/health/ready` report database and automatic-sync readiness. Provider webhook endpoints use a separate high-entropy credential generated in each server dialog.
 

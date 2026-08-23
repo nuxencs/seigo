@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 const (
@@ -23,6 +25,7 @@ type Config struct {
 	SessionTTL    time.Duration
 	CookieSecure  bool
 	SecretKeyFile string
+	LogLevel      zerolog.Level
 }
 
 func Load() (Config, error) {
@@ -31,6 +34,15 @@ func Load() (Config, error) {
 		DatabaseURL:   valueOrDefault("SEIGO_DATABASE_URL", defaultDatabaseURL),
 		SessionTTL:    defaultSessionTTL,
 		SecretKeyFile: valueOrDefault("SEIGO_SECRET_KEY_FILE", defaultKeyFile),
+		LogLevel:      zerolog.InfoLevel,
+	}
+
+	if raw := strings.TrimSpace(os.Getenv("SEIGO_LOG_LEVEL")); raw != "" {
+		level, err := zerolog.ParseLevel(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse SEIGO_LOG_LEVEL: %w", err)
+		}
+		config.LogLevel = level
 	}
 
 	if raw := strings.TrimSpace(os.Getenv("SEIGO_SESSION_TTL")); raw != "" {

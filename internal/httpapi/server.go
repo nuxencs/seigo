@@ -5,9 +5,9 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -21,6 +21,7 @@ import (
 	"github.com/nuxencs/seigo/internal/storage"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
 	"github.com/nuxencs/seigo/internal/webui"
+	"github.com/rs/zerolog"
 )
 
 const sessionCookieName = "seigo_session"
@@ -33,7 +34,7 @@ type Server struct {
 	sync         *syncdomain.Service
 	automation   *automation.Service
 	store        *storage.Store
-	logger       *slog.Logger
+	logger       zerolog.Logger
 	cookieSecure bool
 	startedAt    time.Time
 }
@@ -50,7 +51,8 @@ type Dependencies struct {
 	Store       *storage.Store
 }
 
-func NewServer(dependencies Dependencies, logger *slog.Logger, cookieSecure bool) http.Handler {
+func NewServer(dependencies Dependencies, logger zerolog.Logger, cookieSecure bool) http.Handler {
+	logger = logger.With().Str("component", "http").Logger()
 	server := &Server{
 		auth:         dependencies.Auth,
 		connections:  dependencies.Connections,
@@ -112,7 +114,8 @@ func NewServer(dependencies Dependencies, logger *slog.Logger, cookieSecure bool
 	})
 	router.Handle("/*", webui.Handler())
 
-	return server.recoverPanic(server.securityHeaders(server.sameOrigin(router)))
+	handler := server.recoverPanic(server.securityHeaders(server.sameOrigin(router)))
+	return middleware.RequestID(server.logRequests(handler))
 }
 
 func (server *Server) liveness(writer http.ResponseWriter, request *http.Request) {
@@ -193,6 +196,7 @@ func (server *Server) setup(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	server.setSessionCookie(writer, token, session.ExpiresAt)
+	server.actionEvent(request).Msg("operator configured")
 	writeJSON(writer, http.StatusCreated, sessionResponse{Username: session.Username, ExpiresAt: session.ExpiresAt})
 }
 
@@ -210,6 +214,7 @@ func (server *Server) login(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	server.setSessionCookie(writer, token, session.ExpiresAt)
+	server.actionEvent(request).Msg("operator signed in")
 	writeJSON(writer, http.StatusOK, sessionResponse{Username: session.Username, ExpiresAt: session.ExpiresAt})
 }
 
@@ -234,6 +239,7 @@ func (server *Server) logout(writer http.ResponseWriter, request *http.Request) 
 		Secure:   server.cookieSecure,
 		SameSite: http.SameSiteStrictMode,
 	})
+	server.actionEvent(request).Msg("operator signed out")
 	writer.WriteHeader(http.StatusNoContent)
 }
 
@@ -366,7 +372,13 @@ func (server *Server) recoverPanic(next http.Handler) http.Handler {
 		response := &responseWriter{ResponseWriter: writer}
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				server.logger.Error("HTTP handler panic", "panic", recovered, "method", request.Method, "path", request.URL.Path)
+				server.logger.Error().
+					Interface("panic", recovered).
+					Str("method", request.Method).
+					Str("path", logPath(request.URL.Path)).
+					Str("request_id", middleware.GetReqID(request.Context())).
+					Str("stack", string(debug.Stack())).
+					Msg("HTTP handler panic")
 				if request.Context().Err() == nil && !response.wroteHeader {
 					writeProblem(response, http.StatusInternalServerError, "internal_error", "The server could not complete the request.")
 				}
@@ -379,6 +391,8 @@ func (server *Server) recoverPanic(next http.Handler) http.Handler {
 type responseWriter struct {
 	http.ResponseWriter
 	wroteHeader bool
+	status      int
+	bytes       int
 }
 
 func (writer *responseWriter) Unwrap() http.ResponseWriter {
@@ -390,6 +404,7 @@ func (writer *responseWriter) WriteHeader(status int) {
 		return
 	}
 	writer.wroteHeader = true
+	writer.status = status
 	writer.ResponseWriter.WriteHeader(status)
 }
 
@@ -397,7 +412,39 @@ func (writer *responseWriter) Write(payload []byte) (int, error) {
 	if !writer.wroteHeader {
 		writer.WriteHeader(http.StatusOK)
 	}
-	return writer.ResponseWriter.Write(payload)
+	written, err := writer.ResponseWriter.Write(payload)
+	writer.bytes += written
+	return written, err
+}
+
+func (server *Server) logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		startedAt := time.Now()
+		response := &responseWriter{ResponseWriter: writer}
+		next.ServeHTTP(response, request)
+		status := response.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		event := server.logger.Debug()
+		if status >= http.StatusInternalServerError {
+			event = server.logger.Error()
+		} else if status >= http.StatusBadRequest {
+			event = server.logger.Warn()
+		}
+		event.
+			Str("method", request.Method).
+			Str("path", logPath(request.URL.Path)).
+			Str("request_id", middleware.GetReqID(request.Context())).
+			Int("status", status).
+			Int("response_bytes", response.bytes).
+			Int64("duration_ms", time.Since(startedAt).Milliseconds()).
+			Msg("HTTP request completed")
+	})
+}
+
+func (server *Server) actionEvent(request *http.Request) *zerolog.Event {
+	return server.logger.Info().Str("request_id", middleware.GetReqID(request.Context()))
 }
 
 func (server *Server) setSessionCookie(writer http.ResponseWriter, token string, expiresAt time.Time) {
@@ -416,8 +463,25 @@ func (server *Server) internalError(writer http.ResponseWriter, request *http.Re
 	if request.Context().Err() != nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	server.logger.Error("HTTP request failed", "error", err, "method", request.Method, "path", request.URL.Path)
+	server.logger.Error().
+		Err(err).
+		Str("method", request.Method).
+		Str("path", logPath(request.URL.Path)).
+		Str("request_id", middleware.GetReqID(request.Context())).
+		Msg("HTTP request failed")
 	writeProblem(writer, http.StatusInternalServerError, "internal_error", "The server could not complete the request.")
+}
+
+func logPath(path string) string {
+	const webhookPrefix = "/api/v1/webhooks/"
+	if !strings.HasPrefix(path, webhookPrefix) {
+		return path
+	}
+	parts := strings.Split(strings.TrimPrefix(path, webhookPrefix), "/")
+	if len(parts) < 2 {
+		return path
+	}
+	return webhookPrefix + parts[0] + "/[redacted]"
 }
 
 type credentialsInput struct {

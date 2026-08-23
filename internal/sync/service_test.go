@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +18,7 @@ import (
 	"github.com/nuxencs/seigo/internal/secrets"
 	"github.com/nuxencs/seigo/internal/storage"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
+	"github.com/rs/zerolog"
 )
 
 type syncFixtureAdapter struct {
@@ -176,11 +176,11 @@ func TestReconcilePropagatesIndependentDestinationsConcurrently(t *testing.T) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
-	inventoryService := inventory.NewService(store, connectionService, peopleService, registry)
+	inventoryService := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
 	var logs bytes.Buffer
 	syncService := syncdomain.NewService(
 		store, inventoryService, connectionService, peopleService, registry,
-		slog.New(slog.NewJSONHandler(&logs, nil)),
+		zerolog.New(&logs),
 	)
 
 	connectionURLs := []string{
@@ -243,7 +243,10 @@ func TestReconcilePropagatesIndependentDestinationsConcurrently(t *testing.T) {
 		t.Fatalf("active-session reads = %d, want one for each of 4 destination servers", reads)
 	}
 	if output := logs.String(); !strings.Contains(output, `"active_session_fetches":4`) ||
-		!strings.Contains(output, `"provider_write_operations":3`) || !strings.Contains(output, `"provider_operation_max_concurrent":`) {
+		!strings.Contains(output, `"provider_write_operations":3`) || !strings.Contains(output, `"provider_operation_max_concurrent":`) ||
+		!strings.Contains(output, `"message":"initial synchronization preview created"`) ||
+		!strings.Contains(output, `"message":"initial synchronization started"`) ||
+		!strings.Contains(output, `"message":"initial synchronization completed"`) {
 		t.Fatalf("propagation metrics log = %q", output)
 	}
 	adapter.mu.Lock()
@@ -303,8 +306,8 @@ func TestApplyPropagatesInitialSyncConcurrently(t *testing.T) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
-	inventoryService := inventory.NewService(store, connectionService, peopleService, registry)
-	syncService := syncdomain.NewService(store, inventoryService, connectionService, peopleService, registry)
+	inventoryService := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
+	syncService := syncdomain.NewService(store, inventoryService, connectionService, peopleService, registry, zerolog.Nop())
 
 	connectionURLs := []string{
 		"http://source.test",
@@ -411,9 +414,9 @@ func testProviderSyncScenario(t *testing.T, kind providers.Kind) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{kind: adapter})
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
-	inventoryService := inventory.NewService(store, connectionService, peopleService, registry)
+	inventoryService := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
 	syncRepository := &countingSyncRepository{Store: store}
-	syncService := syncdomain.NewService(syncRepository, inventoryService, connectionService, peopleService, registry)
+	syncService := syncdomain.NewService(syncRepository, inventoryService, connectionService, peopleService, registry, zerolog.Nop())
 
 	baseline, err := connectionService.Create(ctx, connections.CreateInput{Kind: kind, Name: "Baseline", BaseURL: "http://baseline.test", Token: "token"})
 	if err != nil {

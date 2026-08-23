@@ -228,7 +228,18 @@ func (service *Service) ResolveConflict(ctx context.Context, conflictID, observa
 	if err != nil {
 		return ReconcileReport{}, err
 	}
-	return service.propagate(ctx, selected, view)
+	report, err := service.propagate(ctx, selected, view)
+	if err != nil {
+		return report, err
+	}
+	service.logger.Info().
+		Str("conflict_id", conflict.ID).
+		Str("observation_id", selected.ID).
+		Int("writes", report.Writes).
+		Int("active", report.Active).
+		Int("failed", report.Failed).
+		Msg("playback conflict resolved")
+	return report, nil
 }
 
 func (service *Service) propagate(ctx context.Context, winner Observation, view inventory.PlaybackView) (ReconcileReport, error) {

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -16,27 +15,31 @@ import (
 	"github.com/nuxencs/seigo/internal/connections"
 	"github.com/nuxencs/seigo/internal/httpapi"
 	"github.com/nuxencs/seigo/internal/inventory"
+	"github.com/nuxencs/seigo/internal/logging"
 	"github.com/nuxencs/seigo/internal/people"
 	"github.com/nuxencs/seigo/internal/providers"
 	"github.com/nuxencs/seigo/internal/secrets"
 	"github.com/nuxencs/seigo/internal/storage"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
+	"github.com/rs/zerolog"
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(logger, os.Args[1:]...); err != nil {
-		logger.Error("seigo stopped", "error", err)
-		os.Exit(1)
-	}
-}
-
-func run(logger *slog.Logger, arguments ...string) error {
+	logger := logging.New(os.Stdout, zerolog.InfoLevel)
 	applicationConfig, err := config.Load()
 	if err != nil {
-		return err
+		logger.Error().Err(err).Msg("load configuration")
+		os.Exit(1)
 	}
+	logger = logger.Level(applicationConfig.LogLevel)
+	if err := run(logger, applicationConfig, os.Args[1:]...); err != nil {
+		logger.Error().Err(err).Msg("seigo stopped")
+		os.Exit(1)
+	}
+	logger.Info().Msg("seigo stopped")
+}
 
+func run(logger zerolog.Logger, applicationConfig config.Config, arguments ...string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if len(arguments) > 0 {
@@ -44,15 +47,18 @@ func run(logger *slog.Logger, arguments ...string) error {
 	}
 
 	databaseStartedAt := time.Now()
-	logger.Info("preparing database")
+	logger.Info().Msg("preparing database")
 	store, err := storage.Open(ctx, applicationConfig.DatabaseURL)
 	if err != nil {
 		return err
 	}
-	logger.Info("database ready", "database", store.Dialect(), "duration_ms", time.Since(databaseStartedAt).Milliseconds())
+	logger.Info().
+		Str("database", string(store.Dialect())).
+		Int64("duration_ms", time.Since(databaseStartedAt).Milliseconds()).
+		Msg("database ready")
 	defer func() {
 		if closeErr := store.Close(); closeErr != nil {
-			logger.Error("close database", "error", closeErr)
+			logger.Error().Err(closeErr).Msg("close database")
 		}
 	}()
 
@@ -84,12 +90,13 @@ func run(logger *slog.Logger, arguments ...string) error {
 
 	serverErrors := make(chan error, 1)
 	go func() {
-		logger.Info("seigo listening", "address", applicationConfig.Address, "database", store.Dialect())
+		logger.Info().Str("address", applicationConfig.Address).Str("database", string(store.Dialect())).Msg("seigo listening")
 		serverErrors <- server.ListenAndServe()
 	}()
 
 	select {
 	case <-ctx.Done():
+		logger.Info().Msg("shutting down")
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer shutdownCancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
@@ -104,29 +111,29 @@ func run(logger *slog.Logger, arguments ...string) error {
 	}
 }
 
-func runCommand(ctx context.Context, logger *slog.Logger, applicationConfig config.Config, arguments []string) error {
+func runCommand(ctx context.Context, logger zerolog.Logger, applicationConfig config.Config, arguments []string) error {
 	if len(arguments) != 2 || arguments[0] != "database" || arguments[1] != "compact" {
 		return errors.New("usage: seigo database compact")
 	}
-	logger.Info("preparing database maintenance")
+	logger.Info().Msg("preparing database maintenance")
 	store, err := storage.Open(ctx, applicationConfig.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if closeErr := store.Close(); closeErr != nil {
-			logger.Error("close database", "error", closeErr)
+			logger.Error().Err(closeErr).Msg("close database")
 		}
 	}()
-	logger.Info("compacting database", "database", store.Dialect())
+	logger.Info().Str("database", string(store.Dialect())).Msg("compacting database")
 	result, err := store.Compact(ctx)
 	if err != nil {
 		return err
 	}
-	logger.Info("database compaction completed",
-		"before_bytes", result.BeforeBytes,
-		"after_bytes", result.AfterBytes,
-		"freed_bytes", result.FreedBytes,
-	)
+	logger.Info().
+		Int64("before_bytes", result.BeforeBytes).
+		Int64("after_bytes", result.AfterBytes).
+		Int64("freed_bytes", result.FreedBytes).
+		Msg("database compaction completed")
 	return nil
 }

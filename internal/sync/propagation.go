@@ -79,9 +79,6 @@ func newPropagationRun(service *Service, operation string) *propagationRun {
 
 func (run *propagationRun) finish() {
 	run.prefetches.Wait()
-	if run.service.logger == nil {
-		return
-	}
 	run.metrics.mu.Lock()
 	sessionFetches := run.metrics.sessionFetches
 	sessionDuration := run.metrics.sessionDuration
@@ -93,16 +90,16 @@ func (run *propagationRun) finish() {
 	if sessionFetches == 0 && writeOperations == 0 {
 		return
 	}
-	run.service.logger.Info("playback propagation completed",
-		"operation", run.operation,
-		"duration_ms", time.Since(run.started).Milliseconds(),
-		"active_session_fetches", sessionFetches,
-		"active_session_total_ms", sessionDuration.Milliseconds(),
-		"provider_write_operations", writeOperations,
-		"provider_write_total_ms", writeDuration.Milliseconds(),
-		"provider_http_wall_ms", providerActiveWall.Milliseconds(),
-		"provider_operation_max_concurrent", maximumConcurrent,
-	)
+	run.service.logger.Info().
+		Str("operation", run.operation).
+		Int64("duration_ms", time.Since(run.started).Milliseconds()).
+		Int("active_session_fetches", sessionFetches).
+		Int64("active_session_total_ms", sessionDuration.Milliseconds()).
+		Int("provider_write_operations", writeOperations).
+		Int64("provider_write_total_ms", writeDuration.Milliseconds()).
+		Int64("provider_http_wall_ms", providerActiveWall.Milliseconds()).
+		Int("provider_operation_max_concurrent", maximumConcurrent).
+		Msg("playback propagation completed")
 }
 
 func (run *propagationRun) prefetchSessions(ctx context.Context, winner Observation, items []inventory.PlaybackItem) {

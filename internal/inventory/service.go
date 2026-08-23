@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"github.com/nuxencs/seigo/internal/id"
 	"github.com/nuxencs/seigo/internal/people"
 	"github.com/nuxencs/seigo/internal/providers"
+	"github.com/rs/zerolog"
 )
 
 var (
@@ -43,18 +43,15 @@ type Service struct {
 	connections *connections.Service
 	people      *people.Service
 	providers   *providers.Registry
-	logger      *slog.Logger
+	logger      zerolog.Logger
 	now         func() time.Time
 	scanMu      sync.RWMutex
 	scanStatus  ScanStatus
 	scanIssues  []ScanIssue
 }
 
-func NewService(repository Repository, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry, loggers ...*slog.Logger) *Service {
-	var logger *slog.Logger
-	if len(loggers) > 0 {
-		logger = loggers[0]
-	}
+func NewService(repository Repository, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry, logger zerolog.Logger) *Service {
+	logger = logger.With().Str("component", "inventory").Logger()
 	return &Service{repository: repository, connections: connectionService, people: peopleService, providers: registry, logger: logger, now: time.Now}
 }
 
@@ -234,6 +231,8 @@ const (
 
 func (service *Service) scanAcquired(ctx context.Context, output scanOutput) (view View, playbackView PlaybackView, scanErr error) {
 	scanStartedAt := time.Now()
+	mode := output.String()
+	service.logger.Info().Str("mode", mode).Msg("inventory scan started")
 	providerMetrics := providers.NewRequestMetrics()
 	ctx = providers.WithRequestMetrics(ctx, providerMetrics)
 	var providerDuration, persistenceDuration, matchDuration, viewDuration time.Duration
@@ -252,30 +251,32 @@ func (service *Service) scanAcquired(ctx context.Context, output scanOutput) (vi
 		}
 		service.scanIssues = append([]ScanIssue(nil), issues...)
 		service.scanMu.Unlock()
-		if service.logger != nil {
-			requestMetrics := providerMetrics.Snapshot()
-			arguments := []any{
-				"duration_ms", time.Since(scanStartedAt).Milliseconds(),
-				"provider_read_total_ms", providerDuration.Milliseconds(),
-				"provider_request_total_ms", requestMetrics.RequestDuration.Milliseconds(),
-				"provider_http_wall_ms", requestMetrics.ActiveDuration.Milliseconds(),
-				"provider_requests", requestMetrics.Requests,
-				"provider_response_bytes", requestMetrics.ResponseBytes,
-				"provider_max_concurrent", requestMetrics.MaxConcurrent,
-				"persistence_ms", persistenceDuration.Milliseconds(),
-				"matching_ms", matchDuration.Milliseconds(),
-				"view_ms", viewDuration.Milliseconds(),
-				"provider_items", providerItemCount,
-				"snapshots", snapshotCount,
-				"issues", len(issues),
-			}
-			if scanErr != nil {
-				arguments = append(arguments, "error", scanErr)
-				service.logger.Error("inventory scan failed", arguments...)
-			} else {
-				service.logger.Info("inventory scan completed", arguments...)
-			}
+		requestMetrics := providerMetrics.Snapshot()
+		event := service.logger.Info()
+		message := "inventory scan completed"
+		if scanErr != nil {
+			event = service.logger.Error().Err(scanErr)
+			message = "inventory scan failed"
 		}
+		if len(issues) > 0 {
+			event.Str("issue_summary", scanIssueSummary(issues))
+		}
+		event.
+			Str("mode", mode).
+			Int64("duration_ms", time.Since(scanStartedAt).Milliseconds()).
+			Int64("provider_read_total_ms", providerDuration.Milliseconds()).
+			Int64("provider_request_total_ms", requestMetrics.RequestDuration.Milliseconds()).
+			Int64("provider_http_wall_ms", requestMetrics.ActiveDuration.Milliseconds()).
+			Int("provider_requests", requestMetrics.Requests).
+			Int64("provider_response_bytes", requestMetrics.ResponseBytes).
+			Int("provider_max_concurrent", requestMetrics.MaxConcurrent).
+			Int64("persistence_ms", persistenceDuration.Milliseconds()).
+			Int64("matching_ms", matchDuration.Milliseconds()).
+			Int64("view_ms", viewDuration.Milliseconds()).
+			Int("provider_items", providerItemCount).
+			Int("snapshots", snapshotCount).
+			Int("issues", len(issues)).
+			Msg(message)
 	}()
 
 	peopleList, err := service.people.List(ctx)
@@ -437,6 +438,39 @@ func (service *Service) scanAcquired(ctx context.Context, output scanOutput) (vi
 		return View{}, PlaybackView{}, err
 	}
 	return view, playbackView, nil
+}
+
+func (output scanOutput) String() string {
+	switch output {
+	case scanOutputFull:
+		return "full"
+	case scanOutputPlayback:
+		return "playback"
+	case scanOutputNone:
+		return "background"
+	default:
+		return "unknown"
+	}
+}
+
+func scanIssueSummary(issues []ScanIssue) string {
+	seen := make(map[string]bool, len(issues))
+	messages := make([]string, 0, min(len(issues), 3))
+	for _, issue := range issues {
+		message := issue.Message
+		if issue.ConnectionName != "" {
+			message = issue.ConnectionName + ": " + message
+		}
+		if message == "" || seen[message] {
+			continue
+		}
+		seen[message] = true
+		messages = append(messages, message)
+		if len(messages) == 3 {
+			break
+		}
+	}
+	return strings.Join(messages, "; ")
 }
 
 func (service *Service) View(ctx context.Context) (View, error) {

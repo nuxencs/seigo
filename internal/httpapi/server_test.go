@@ -7,14 +7,15 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/nuxencs/seigo/internal/auth"
 	"github.com/nuxencs/seigo/internal/automation"
 	"github.com/nuxencs/seigo/internal/connections"
@@ -24,6 +25,7 @@ import (
 	"github.com/nuxencs/seigo/internal/secrets"
 	"github.com/nuxencs/seigo/internal/storage"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
+	"github.com/rs/zerolog"
 )
 
 func TestCompressesStaticAssets(t *testing.T) {
@@ -34,7 +36,7 @@ func TestCompressesStaticAssets(t *testing.T) {
 		t.Fatalf("storage.Open() error = %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	server := httptest.NewServer(NewServer(Dependencies{Auth: auth.NewService(store, time.Hour), Store: store}, slog.Default(), false))
+	server := httptest.NewServer(NewServer(Dependencies{Auth: auth.NewService(store, time.Hour), Store: store}, zerolog.Nop(), false))
 	t.Cleanup(server.Close)
 
 	request, err := http.NewRequest(http.MethodGet, server.URL+"/", nil)
@@ -64,7 +66,7 @@ func TestCompressesStaticAssets(t *testing.T) {
 func TestClientDisconnectDoesNotEscapeRecovery(t *testing.T) {
 	t.Parallel()
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := zerolog.Nop()
 	server := &Server{logger: logger}
 	handler := server.recoverPanic(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writeJSON(writer, http.StatusOK, map[string]string{"status": "ok"})
@@ -127,7 +129,7 @@ func TestOverviewCountsSuggestedAndConflictingMatches(t *testing.T) {
 		t.Fatalf("ReplaceMatchResults() error = %v", err)
 	}
 
-	server := &Server{inventory: inventory.NewService(store, nil, nil, nil), store: store, startedAt: now, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	server := &Server{inventory: inventory.NewService(store, nil, nil, nil, zerolog.Nop()), store: store, startedAt: now, logger: zerolog.Nop()}
 	writer := httptest.NewRecorder()
 	server.overview(writer, httptest.NewRequest(http.MethodGet, "/api/v1/overview", nil))
 	var overview struct {
@@ -147,7 +149,7 @@ func TestCanceledRequestDoesNotLogOrWriteAnError(t *testing.T) {
 	t.Parallel()
 
 	var logs bytes.Buffer
-	server := &Server{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	server := &Server{logger: zerolog.New(&logs)}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil).WithContext(ctx)
@@ -157,6 +159,38 @@ func TestCanceledRequestDoesNotLogOrWriteAnError(t *testing.T) {
 
 	if writer.status != 0 || logs.Len() != 0 {
 		t.Fatalf("canceled request wrote status %d and logs %q", writer.status, logs.String())
+	}
+}
+
+func TestRequestLoggingUsesLevelsAndRedactsWebhookSecrets(t *testing.T) {
+	t.Parallel()
+
+	var logs bytes.Buffer
+	server := &Server{logger: zerolog.New(&logs).Level(zerolog.InfoLevel)}
+	handler := middleware.RequestID(server.logRequests(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/ok" {
+			writer.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeProblem(writer, http.StatusUnauthorized, "invalid_webhook", "Invalid webhook.")
+	})))
+
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ok", nil))
+	if logs.Len() != 0 {
+		t.Fatalf("successful info-level request log = %q, want none", logs.String())
+	}
+
+	const secret = "do-not-log-this-secret"
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/connection-1/"+secret, nil))
+	if strings.Contains(logs.String(), secret) {
+		t.Fatalf("request log exposed webhook secret: %q", logs.String())
+	}
+	var event map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &event); err != nil {
+		t.Fatalf("decode request log: %v", err)
+	}
+	if event["level"] != "warn" || event["path"] != "/api/v1/webhooks/connection-1/[redacted]" || event["request_id"] == "" {
+		t.Fatalf("request log = %#v", event)
 	}
 }
 
@@ -190,7 +224,7 @@ func TestOperatorSetupSessionAndLogout(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := zerolog.Nop()
 	server := httptest.NewServer(NewServer(Dependencies{Auth: auth.NewService(store, time.Hour), Store: store}, logger, false))
 	t.Cleanup(server.Close)
 
@@ -245,7 +279,7 @@ func TestSetupCanOnlyRunOnce(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := zerolog.Nop()
 	server := httptest.NewServer(NewServer(Dependencies{Auth: auth.NewService(store, time.Hour), Store: store}, logger, false))
 	t.Cleanup(server.Close)
 
@@ -274,7 +308,7 @@ func TestConnectionPersonAndMappingFlow(t *testing.T) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{
 		providers.Jellyfin: fixtureAdapter{},
 	})
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := zerolog.Nop()
 	server := httptest.NewServer(NewServer(Dependencies{
 		Auth:        auth.NewService(store, time.Hour),
 		Connections: connections.NewService(store, registry, secretManager),
@@ -387,7 +421,7 @@ func TestDeletePersonRejectsActiveInventoryScan(t *testing.T) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
-	inventoryService := inventory.NewService(store, connectionService, peopleService, registry)
+	inventoryService := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
 	connection, err := connectionService.Create(ctx, connections.CreateInput{
 		Kind: providers.Jellyfin, Name: "Living Room", BaseURL: "http://jellyfin:8096", Token: "provider-token",
 	})
@@ -418,7 +452,7 @@ func TestDeletePersonRejectsActiveInventoryScan(t *testing.T) {
 	}
 	t.Cleanup(releaseScan)
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := zerolog.Nop()
 	server := httptest.NewServer(NewServer(Dependencies{
 		Auth: auth.NewService(store, time.Hour), Connections: connectionService, People: peopleService,
 		Inventory: inventoryService, Store: store,
@@ -467,7 +501,7 @@ func TestPlexHomeCredentialProvisioningFlow(t *testing.T) {
 	adapter := &plexCredentialFixture{}
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Plex: adapter})
 	connectionService := connections.NewService(store, registry, secretManager)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := zerolog.Nop()
 	server := httptest.NewServer(NewServer(Dependencies{
 		Auth: auth.NewService(store, time.Hour), Connections: connectionService, Store: store,
 	}, logger, false))
@@ -534,7 +568,7 @@ func TestAutomationSettingsAndWebhookFlow(t *testing.T) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: fixtureAdapter{}})
 	connectionService := connections.NewService(store, registry, secretManager)
 	reconciler := &automationReconciler{calls: make(chan struct{}, 4)}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := zerolog.Nop()
 	automationService := automation.NewService(store, reconciler, connectionService, secretManager, logger)
 	if err := automationService.Start(ctx); err != nil {
 		t.Fatalf("automation.Start() error = %v", err)

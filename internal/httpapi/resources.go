@@ -93,7 +93,8 @@ func (server *Server) scanInventory(writer http.ResponseWriter, request *http.Re
 }
 
 func (server *Server) approveMatchCandidate(writer http.ResponseWriter, request *http.Request) {
-	_, err := server.inventory.Approve(request.Context(), chi.URLParam(request, "id"))
+	candidateID := chi.URLParam(request, "id")
+	_, err := server.inventory.Approve(request.Context(), candidateID)
 	if err != nil {
 		if errors.Is(err, inventory.ErrCandidateNotFound) {
 			writeProblem(writer, http.StatusNotFound, "candidate_not_found", "The match candidate does not exist.")
@@ -102,6 +103,7 @@ func (server *Server) approveMatchCandidate(writer http.ResponseWriter, request 
 		server.internalError(writer, request, err)
 		return
 	}
+	server.actionEvent(request).Str("candidate_id", candidateID).Msg("inventory match approved")
 	writer.WriteHeader(http.StatusNoContent)
 }
 
@@ -236,6 +238,12 @@ func (server *Server) createConnection(writer http.ResponseWriter, request *http
 		server.writeConnectionError(writer, request, err)
 		return
 	}
+	server.actionEvent(request).
+		Str("connection_id", connection.ID).
+		Str("provider", string(connection.Kind)).
+		Int("accounts", len(connection.Accounts)).
+		Int("libraries", len(connection.Libraries)).
+		Msg("connection created")
 	writeJSON(writer, http.StatusCreated, connection)
 }
 
@@ -245,6 +253,13 @@ func (server *Server) refreshConnection(writer http.ResponseWriter, request *htt
 		server.writeConnectionError(writer, request, err)
 		return
 	}
+	server.actionEvent(request).
+		Str("connection_id", connection.ID).
+		Str("provider", string(connection.Kind)).
+		Str("status", connection.Status).
+		Int("accounts", len(connection.Accounts)).
+		Int("libraries", len(connection.Libraries)).
+		Msg("connection refreshed")
 	writeJSON(writer, http.StatusOK, connection)
 }
 
@@ -272,6 +287,10 @@ func (server *Server) updateConnection(writer http.ResponseWriter, request *http
 			return
 		}
 	}
+	server.actionEvent(request).
+		Str("connection_id", connection.ID).
+		Str("provider", string(connection.Kind)).
+		Msg("connection updated")
 	writeJSON(writer, http.StatusOK, connection)
 }
 
@@ -299,11 +318,17 @@ func (server *Server) updateLibrary(writer http.ResponseWriter, request *http.Re
 		}
 		return
 	}
+	server.actionEvent(request).
+		Str("connection_id", connection.ID).
+		Str("library_id", chi.URLParam(request, "libraryID")).
+		Bool("enabled", input.Enabled).
+		Msg("connection library updated")
 	writeJSON(writer, http.StatusOK, connection)
 }
 
 func (server *Server) deleteConnection(writer http.ResponseWriter, request *http.Request) {
-	if err := server.connections.Delete(request.Context(), chi.URLParam(request, "id")); err != nil {
+	connectionID := chi.URLParam(request, "id")
+	if err := server.connections.Delete(request.Context(), connectionID); err != nil {
 		if errors.Is(err, connections.ErrNotFound) {
 			writeProblem(writer, http.StatusNotFound, "connection_not_found", "The connection does not exist.")
 			return
@@ -311,6 +336,7 @@ func (server *Server) deleteConnection(writer http.ResponseWriter, request *http
 		server.internalError(writer, request, err)
 		return
 	}
+	server.actionEvent(request).Str("connection_id", connectionID).Msg("connection deleted")
 	writer.WriteHeader(http.StatusNoContent)
 }
 
@@ -338,6 +364,10 @@ func (server *Server) provisionRemoteAccountCredential(writer http.ResponseWrite
 		}
 		return
 	}
+	server.actionEvent(request).
+		Str("account_id", account.ID).
+		Str("connection_id", account.ConnectionID).
+		Msg("remote account credential provisioned")
 	writeJSON(writer, http.StatusOK, account)
 }
 
@@ -397,6 +427,10 @@ func (server *Server) approveAccountLinkSuggestion(writer http.ResponseWriter, r
 		writeProblem(writer, http.StatusUnprocessableEntity, "suggestion_approval_failed", err.Error())
 		return
 	}
+	server.actionEvent(request).
+		Str("person_id", person.ID).
+		Int("mappings", len(person.Mappings)).
+		Msg("account link suggestion approved")
 	writeJSON(writer, http.StatusCreated, person)
 }
 
@@ -428,13 +462,14 @@ func (server *Server) createPerson(writer http.ResponseWriter, request *http.Req
 		writeProblem(writer, http.StatusUnprocessableEntity, "person_invalid", err.Error())
 		return
 	}
+	server.actionEvent(request).Str("person_id", person.ID).Msg("person created")
 	writeJSON(writer, http.StatusCreated, person)
 }
 
 func (server *Server) deletePerson(writer http.ResponseWriter, request *http.Request) {
 	personID := chi.URLParam(request, "id")
 	startedAt := time.Now()
-	server.logger.Info("Person removal started", "person_id", personID)
+	server.actionEvent(request).Str("person_id", personID).Msg("person removal started")
 	remove := func() error { return server.people.Delete(request.Context(), personID) }
 	var err error
 	if server.inventory != nil {
@@ -444,7 +479,7 @@ func (server *Server) deletePerson(writer http.ResponseWriter, request *http.Req
 	}
 	if err != nil {
 		if errors.Is(err, inventory.ErrScanInProgress) {
-			server.logger.Info("Person removal blocked by inventory scan", "person_id", personID)
+			server.actionEvent(request).Str("person_id", personID).Msg("person removal blocked by inventory scan")
 			writeProblem(writer, http.StatusConflict, "inventory_scan_in_progress", "Wait for the inventory scan to finish, then remove this Person.")
 			return
 		}
@@ -455,7 +490,7 @@ func (server *Server) deletePerson(writer http.ResponseWriter, request *http.Req
 		server.internalError(writer, request, err)
 		return
 	}
-	server.logger.Info("Person removed", "person_id", personID, "duration", time.Since(startedAt))
+	server.actionEvent(request).Str("person_id", personID).Int64("duration_ms", time.Since(startedAt).Milliseconds()).Msg("person removed")
 	writer.WriteHeader(http.StatusNoContent)
 }
 
@@ -479,11 +514,18 @@ func (server *Server) createMapping(writer http.ResponseWriter, request *http.Re
 		}
 		return
 	}
+	server.actionEvent(request).
+		Str("person_id", mapping.PersonID).
+		Str("mapping_id", mapping.ID).
+		Str("account_id", mapping.Account.ID).
+		Msg("person account mapped")
 	writeJSON(writer, http.StatusCreated, mapping)
 }
 
 func (server *Server) deleteMapping(writer http.ResponseWriter, request *http.Request) {
-	if err := server.people.UnmapAccount(request.Context(), chi.URLParam(request, "id"), chi.URLParam(request, "mappingID")); err != nil {
+	personID := chi.URLParam(request, "id")
+	mappingID := chi.URLParam(request, "mappingID")
+	if err := server.people.UnmapAccount(request.Context(), personID, mappingID); err != nil {
 		if errors.Is(err, people.ErrNotFound) {
 			writeProblem(writer, http.StatusNotFound, "mapping_not_found", "The account mapping does not exist.")
 			return
@@ -491,5 +533,6 @@ func (server *Server) deleteMapping(writer http.ResponseWriter, request *http.Re
 		server.internalError(writer, request, err)
 		return
 	}
+	server.actionEvent(request).Str("person_id", personID).Str("mapping_id", mappingID).Msg("person account unmapped")
 	writer.WriteHeader(http.StatusNoContent)
 }

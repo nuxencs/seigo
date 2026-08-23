@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -24,6 +23,7 @@ import (
 	"github.com/nuxencs/seigo/internal/inventory"
 	"github.com/nuxencs/seigo/internal/secrets"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
+	"github.com/rs/zerolog"
 )
 
 type Repository interface {
@@ -59,7 +59,7 @@ type Service struct {
 	reconciler       Reconciler
 	connections      *connections.Service
 	secrets          *secrets.Manager
-	logger           *slog.Logger
+	logger           zerolog.Logger
 	now              func() time.Time
 	runGate          chan struct{}
 	pendingMu        sync.Mutex
@@ -79,8 +79,9 @@ func NewService(
 	reconciler Reconciler,
 	connectionService *connections.Service,
 	secretManager *secrets.Manager,
-	logger *slog.Logger,
+	logger zerolog.Logger,
 ) *Service {
+	logger = logger.With().Str("component", "automation").Logger()
 	return &Service{
 		repository: repository, reconciler: reconciler, connections: connectionService, secrets: secretManager,
 		logger: logger, now: time.Now, runGate: make(chan struct{}, 1), settingsChanged: make(chan struct{}, 1),
@@ -176,6 +177,10 @@ func (service *Service) UpdateSettings(ctx context.Context, settings Settings) (
 	case service.settingsChanged <- struct{}{}:
 	default:
 	}
+	service.logger.Info().
+		Int64("poll_interval_seconds", int64(settings.PollInterval/time.Second)).
+		Int64("reconcile_interval_seconds", int64(settings.ReconcileInterval/time.Second)).
+		Msg("automation settings updated")
 	return settings.Response(), nil
 }
 
@@ -209,6 +214,11 @@ func (service *Service) UpdateNotifications(ctx context.Context, input Notificat
 	if err := service.repository.SaveNotificationSettings(ctx, settings); err != nil {
 		return NotificationSettingsResponse{}, err
 	}
+	service.logger.Info().
+		Bool("enabled", settings.Enabled).
+		Int("failure_threshold", settings.FailureThreshold).
+		Bool("webhook_configured", len(settings.EncryptedWebhookURL) > 0).
+		Msg("notification settings updated")
 	return notificationResponse(settings), nil
 }
 
@@ -249,6 +259,10 @@ func (service *Service) EnsureWebhook(ctx context.Context, connectionID string, 
 	if err := service.repository.SaveWebhookCredential(ctx, credential); err != nil {
 		return Webhook{}, err
 	}
+	service.logger.Info().
+		Str("connection_id", connectionID).
+		Bool("rotated", rotate).
+		Msg("provider webhook credential created")
 	return Webhook{ConnectionID: connectionID, Path: "/api/v1/webhooks/" + connectionID + "/" + secret, CreatedAt: credential.CreatedAt}, nil
 }
 
@@ -300,9 +314,7 @@ func (service *Service) startTriggered(request reconcileRequest) bool {
 		ctx := service.runtimeContext()
 		go func() {
 			defer service.finishTriggered()
-			if _, err := service.runAcquired(ctx, request); err != nil {
-				service.logger.Warn("automated synchronization failed", "trigger", request.trigger, "error", err)
-			}
+			_, _ = service.runAcquired(ctx, request)
 		}()
 		return true
 	default:
@@ -340,7 +352,32 @@ func (service *Service) Run(ctx context.Context, trigger Trigger) (Run, error) {
 	}
 }
 
-func (service *Service) runAcquired(ctx context.Context, request reconcileRequest) (Run, error) {
+func (service *Service) runAcquired(ctx context.Context, request reconcileRequest) (result Run, runErr error) {
+	startedAt := time.Now()
+	defer func() {
+		event := service.logger.Info()
+		message := "automated synchronization completed"
+		if runErr != nil {
+			event = service.logger.Error().Err(runErr)
+			message = "automated synchronization failed"
+		} else if result.State == "degraded" {
+			event = service.logger.Warn()
+		}
+		if result.ErrorMessage != "" {
+			event.Str("error_message", result.ErrorMessage)
+		}
+		event.
+			Str("trigger", string(request.trigger)).
+			Str("run_id", result.ID).
+			Str("state", result.State).
+			Int("observed", result.Observed).
+			Int("writes", result.Writes).
+			Int("active", result.Active).
+			Int("failed", result.Failed).
+			Int("conflicts", result.Conflicts).
+			Int64("duration_ms", time.Since(startedAt).Milliseconds()).
+			Msg(message)
+	}()
 	previousRuns, err := service.repository.ListAutomationRuns(ctx, 20)
 	if err != nil {
 		return Run{}, err
@@ -353,6 +390,11 @@ func (service *Service) runAcquired(ctx context.Context, request reconcileReques
 	if err := service.repository.CreateAutomationRun(ctx, run); err != nil {
 		return Run{}, err
 	}
+	service.logger.Info().
+		Str("trigger", string(request.trigger)).
+		Str("run_id", run.ID).
+		Bool("targeted", request.hint != nil).
+		Msg("automated synchronization started")
 	report := syncdomain.ReconcileReport{}
 	if request.trigger == TriggerStartup || request.trigger == TriggerReconcile {
 		refreshIssues := service.refreshConnections(ctx)
@@ -386,7 +428,7 @@ func (service *Service) runAcquired(ctx context.Context, request reconcileReques
 	}
 	notificationErr := service.notifyAfterRun(ctx, run, previousRuns)
 	if notificationErr != nil {
-		service.logger.Warn("send synchronization notification", "error", notificationErr)
+		service.logger.Warn().Err(notificationErr).Str("run_id", run.ID).Msg("send synchronization notification")
 		run.State = "degraded"
 		if run.ErrorMessage != "" {
 			run.ErrorMessage += "; "
@@ -616,7 +658,7 @@ func (service *Service) reconcileWithRetry(ctx context.Context, request reconcil
 		if err == nil {
 			return report, nil
 		}
-		service.logger.Warn("synchronization attempt failed", "attempt", attempt+1, "error", err)
+		service.logger.Warn().Err(err).Int("attempt", attempt+1).Str("trigger", string(request.trigger)).Msg("synchronization attempt failed")
 	}
 	return report, err
 }
@@ -722,7 +764,7 @@ func playbackWebhookEvent(event string) bool {
 func (service *Service) schedule(ctx context.Context) {
 	settings, err := service.repository.AutomationSettings(ctx)
 	if err != nil {
-		service.logger.Error("load automation settings", "error", err)
+		service.logger.Error().Err(err).Msg("load automation settings")
 		return
 	}
 	pollTimer := time.NewTimer(settings.PollInterval)
@@ -736,7 +778,7 @@ func (service *Service) schedule(ctx context.Context) {
 		case <-service.settingsChanged:
 			settings, err = service.repository.AutomationSettings(ctx)
 			if err != nil {
-				service.logger.Error("reload automation settings", "error", err)
+				service.logger.Error().Err(err).Msg("reload automation settings")
 				continue
 			}
 			resetTimer(pollTimer, settings.PollInterval)
