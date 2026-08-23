@@ -344,7 +344,7 @@ func (service *Service) scanAcquired(ctx context.Context, output scanOutput) (vi
 				err              error
 			}
 			results := make([]accountResult, len(accesses))
-			semaphore := make(chan struct{}, providers.MaximumConcurrentRequestsPerServer)
+			semaphore := make(chan struct{}, providers.MaximumConcurrentInventoryRequestsPerServer)
 			var waitGroup sync.WaitGroup
 			for index := range accesses {
 				waitGroup.Add(1)

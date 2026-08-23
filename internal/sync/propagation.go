@@ -13,9 +13,7 @@ import (
 )
 
 const (
-	// Two servers can use the shared per-server allowance concurrently, while
-	// larger installations remain bounded at the process level.
-	maximumConcurrentProviderRequests        = 2 * providers.MaximumConcurrentRequestsPerServer
+	maximumConcurrentProviderRequests        = providers.MaximumConcurrentStateWrites
 	maximumConcurrentPropagationDestinations = maximumConcurrentProviderRequests
 )
 
@@ -217,7 +215,7 @@ func (run *propagationRun) propagateDestination(ctx context.Context, winner Obse
 	}
 	writer, err := run.service.providers.StateWriter(access.connection.Kind)
 	if err == nil {
-		err = run.providerRequest(ctx, access.connection.ID, false, func() error {
+		err = run.providerRequest(ctx, access.connection.ID, access.connection.Kind, false, func() error {
 			return writer.WritePlaybackState(ctx, providers.StateWriteRequest{
 				Endpoint: access.endpoint, AccountRemoteID: access.account.RemoteID, RemoteItemID: destination.RemoteID,
 				PreviousStatus: destination.Playback.Status, Playback: winner.Playback,
@@ -296,7 +294,7 @@ func (run *propagationRun) activeSessions(ctx context.Context, connectionID stri
 				return nil, err
 			}
 			var sessions []providers.ActiveSession
-			err = run.providerRequest(ctx, connectionID, true, func() error {
+			err = run.providerRequest(ctx, connectionID, kind, true, func() error {
 				sessions, err = reader.ActiveSessions(ctx, providers.ActiveSessionRequest{Endpoint: access.endpoint})
 				return err
 			})
@@ -308,8 +306,8 @@ func (run *propagationRun) activeSessions(ctx context.Context, connectionID stri
 	return load()
 }
 
-func (run *propagationRun) providerRequest(ctx context.Context, connectionID string, session bool, request func() error) error {
-	serverSlot := run.serverSlot(connectionID)
+func (run *propagationRun) providerRequest(ctx context.Context, connectionID string, kind providers.Kind, session bool, request func() error) error {
+	serverSlot := run.serverSlot(connectionID, kind)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -357,12 +355,12 @@ func (run *propagationRun) beginProviderRequest(session bool) func() {
 	}
 }
 
-func (run *propagationRun) serverSlot(connectionID string) chan struct{} {
+func (run *propagationRun) serverSlot(connectionID string, kind providers.Kind) chan struct{} {
 	run.accessMu.Lock()
 	defer run.accessMu.Unlock()
 	slot, ok := run.serverSlots[connectionID]
 	if !ok {
-		slot = make(chan struct{}, providers.MaximumConcurrentRequestsPerServer)
+		slot = make(chan struct{}, providers.MaximumConcurrentStateWritesPerServer(kind))
 		run.serverSlots[connectionID] = slot
 	}
 	return slot

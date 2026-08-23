@@ -15,7 +15,7 @@ Neither project provides a complete model that Seigo should copy.
 
 | Concern | WatchState | CrossWatch | Recommended Seigo behavior |
 | --- | --- | --- | --- |
-| Bulk scheduling | Starts all queued HTTP requests asynchronously by default. Transport defaults allow 25 connections per host and 50 pending pushes. | Runs pairs and features in sequence. Plex watched writes use 12 workers by default. Jellyfin and Emby watched writes are serial. | Use bounded concurrency: four writes in total and two writes per physical server. Process different servers at the same time. |
+| Bulk scheduling | Starts all queued HTTP requests asynchronously by default. Transport defaults allow 25 connections per host and 50 pending pushes. | Runs pairs and features in sequence. Plex watched writes use 12 workers by default. Jellyfin and Emby watched writes are serial. | Use a global limit of 16 writes. Limit Plex to 16, Jellyfin to 8, and untested Emby to 2 per physical server. Process different servers at the same time. |
 | Provider writes | One request per item. No general media-server batch write. | One request per item for Plex, Jellyfin, and Emby. Batch support is used for destination-state reads, not state writes. | Keep one state mutation per item. Do not add a fake batch abstraction. |
 | Retries | A Symfony retrying client has a default budget of three. Request callbacks isolate failures. | HTTP calls retry `429` and selected `5xx` responses, plus exceptions, with exponential delay. Apply chunks also have an outer three-attempt retry. | Retry each failed item only when the state operation is safe to repeat. Do not restart successful mutations. |
 | Idempotency | Compares destination state and dates before it queues writes. It has no durable per-mutation key. | Compares source and destination snapshots. It records confirmed and unresolved keys and uses shadow state. It has no provider idempotency key. | Retain Seigo's durable mutation state and idempotency key. A repeated apply must skip successful mutations. |
@@ -98,7 +98,7 @@ CrossWatch reports unresolved and error totals, but its top-level run result sti
 
 ## Implementation guidance for Seigo
 
-1. Reuse the steady-state propagation limits for first sync: four total provider operations and two per physical server. This is more conservative than WatchState's 25 connections per host and CrossWatch's 12 Plex workers.
+1. Reuse the steady-state propagation limits for first sync: 16 total provider operations, with per-server limits of 16 for Plex, 8 for Jellyfin, and 2 for Emby. These limits remain lower than WatchState's 25 connections per host. Emby keeps the conservative limit until it has equivalent live measurements.
 2. Fetch active sessions through the connection credential once per physical server and sync run. Filter the shared result by destination account and item. Do not use account-scoped credentials for the server-wide request.
 3. Treat a failed session read as a failed mutation. Treat an active destination as deferred or failed and retryable. Do not write and do not mark the person initialized.
 4. Keep durable mutation results. Start only pending or failed mutations on a repeated apply. Never repeat a mutation already marked successful.
@@ -108,3 +108,11 @@ CrossWatch reports unresolved and error totals, but its top-level run result sti
 8. Do not copy CrossWatch's nested retry layers. If Seigo adds write retries later, use one retry owner, retry only transient failures, and keep the same durable mutation identity.
 
 This design keeps first-sync semantics strict while reducing elapsed time for people with changes on multiple destinations. A person with one destination provider remains close to provider latency, while people with several independent providers benefit from concurrent writes.
+
+## Subsequent live validation
+
+Live no-change writes used 64 items that belonged to one authorized account. Every item was unwatched with zero progress and no last-played time before each test. Active items were excluded. Exact playback state was unchanged after testing.
+
+Three Plex runs had median elapsed times of 306 ms at concurrency 8, 176 ms at 16, and 146 ms at 32. The 32-request level reduced elapsed time by only 17 percent compared with 16 while doubling pressure, so the implemented Plex limit is 16.
+
+Six order-balanced Jellyfin runs had median elapsed times of 1,287 ms at concurrency 4, 1,068 ms at 8, and 1,113 ms at 16. The implemented Jellyfin limit is therefore 8, not 16. No live Emby instance was available, so its limit remains 2.

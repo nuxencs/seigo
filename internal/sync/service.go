@@ -215,7 +215,7 @@ func (run *propagationRun) applyMutation(ctx context.Context, plan Plan, mutatio
 			var writer providers.StateWriter
 			writer, err = run.service.providers.StateWriter(access.connection.Kind)
 			if err == nil {
-				err = run.providerRequest(ctx, access.connection.ID, false, func() error {
+				err = run.providerRequest(ctx, access.connection.ID, access.connection.Kind, false, func() error {
 					return writer.WritePlaybackState(ctx, providers.StateWriteRequest{
 						Endpoint: access.endpoint, AccountRemoteID: access.account.RemoteID,
 						RemoteItemID:   mutation.Destination.RemoteID,

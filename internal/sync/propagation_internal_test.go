@@ -23,6 +23,20 @@ type connectionRepository struct {
 	reads      *atomic.Int32
 }
 
+func TestPropagationRunUsesProviderStateWriteLimits(t *testing.T) {
+	t.Parallel()
+
+	run := newPropagationRun(&Service{}, "test")
+	if got := cap(run.providerSlots); got != providers.MaximumConcurrentStateWrites {
+		t.Fatalf("global provider write limit = %d, want %d", got, providers.MaximumConcurrentStateWrites)
+	}
+	for _, kind := range []providers.Kind{providers.Plex, providers.Jellyfin, providers.Emby} {
+		if got, want := cap(run.serverSlot(string(kind), kind)), providers.MaximumConcurrentStateWritesPerServer(kind); got != want {
+			t.Errorf("%s server write limit = %d, want %d", kind, got, want)
+		}
+	}
+}
+
 func (repository connectionRepository) SaveConnectionSnapshot(context.Context, connections.Connection) error {
 	return errors.New("unexpected SaveConnectionSnapshot call")
 }
