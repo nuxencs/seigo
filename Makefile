@@ -2,8 +2,9 @@ SHELL := /bin/sh
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev dev-backend dev-frontend build build-backend build-frontend \
-	test test-race lint lint-backend lint-frontend typecheck format fix tidy check database-compact
+.PHONY: help install deps-check dev dev-backend dev-frontend build build-backend build-frontend \
+	test test-backend test-frontend test-race lint lint-backend lint-frontend typecheck \
+	format fix tidy check database-compact
 
 help: ## Show available development commands.
 	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z0-9_-]+:.*## / { printf "  %-16s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -11,6 +12,9 @@ help: ## Show available development commands.
 install: ## Install Go modules and Bun packages.
 	go mod download
 	bun install --frozen-lockfile
+
+deps-check: ## Check the Bun lockfile for compatible duplicates.
+	bun run deps:check
 
 dev: build-frontend ## Run the backend and frontend development servers.
 	@$(MAKE) --no-print-directory -j2 dev-backend dev-frontend
@@ -29,8 +33,13 @@ build-backend: ## Build the seigo binary.
 build-frontend: ## Type-check and build the frontend assets.
 	bun run build
 
-test: ## Run the Go test suite.
+test: test-backend test-frontend ## Run all test suites.
+
+test-backend: ## Run the Go test suite.
 	go test ./...
+
+test-frontend: ## Run the frontend test suite.
+	bun run test
 
 test-race: ## Run the Go test suite with the race detector.
 	go test -race ./...
@@ -55,7 +64,7 @@ fix: ## Apply Go modernization fixes.
 tidy: ## Tidy Go module dependencies.
 	go mod tidy -v
 
-check: typecheck lint test build ## Run the complete local verification gate.
+check: deps-check lint test build ## Run the complete local verification gate.
 
 database-compact: ## Compact the configured SQLite database while seigo is stopped.
 	go run ./cmd/seigo database compact

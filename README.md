@@ -63,8 +63,9 @@ The frontend runs at `http://127.0.0.1:5173` and proxies API requests to the bac
 
 ```sh
 bun install --frozen-lockfile
-bun run typecheck
+bun run deps:check
 bun run lint
+bun run test
 bun run build
 go test ./...
 go build -o seigo ./cmd/seigo

@@ -4,10 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "build": "tsc -b && vite build",
-    "dev": "vite",
-    "lint": "eslint . --max-warnings 0",
-    "typecheck": "tsc -b --pretty false"
+    "build": "bunx --bun tsc -b && bunx --bun vite build",
+    "dev": "bunx --bun vite",
+    "lint": "bunx --bun eslint . --max-warnings 0",
+    "test": "bun test tests --isolate",
+    "test:changed": "bun test tests --changed=main",
+    "typecheck": "bunx --bun tsc -b --pretty false"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "latest",

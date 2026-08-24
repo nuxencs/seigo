@@ -6,7 +6,10 @@
   "scripts": {
     "build": "bun run --cwd web build",
     "dev": "bun run --cwd web dev",
+    "deps:check": "bun dedupe --check",
     "lint": "bun run --cwd web lint",
+    "test": "bun run --cwd web test",
+    "test:changed": "bun run --cwd web test:changed",
     "typecheck": "bun run --cwd web typecheck"
   }
 }
