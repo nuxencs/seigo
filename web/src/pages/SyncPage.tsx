@@ -1,3 +1,7 @@
+import { DetailButton } from "../components/DetailButton";
+import { PageHeader } from "../components/PageHeader";
+import { InlineMessage } from "../components/InlineMessage";
+import { PanelHeader } from "../components/PanelHeader";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Eye, UsersRound } from "lucide-react";
@@ -83,10 +87,8 @@ export function SyncPage() {
 
   return (
     <MotionPage>
-        <header className="page-header">
-          <div><h1>Initial sync</h1><p>Choose the starting watch state. Later changes sync automatically.</p></div>
-        </header>
-        {error && <div className="message message--error" role="alert">{error}</div>}
+        <PageHeader title="Initial sync" description="Choose the starting watch state. Later changes sync automatically." />
+        {error && <InlineMessage tone="error">{error}</InlineMessage>}
 
         <InitialSyncSetup busy={busy} onPreview={() => preview.mutate()} onSelectPerson={selectPerson} onSelectStartingAccount={selectStartingAccount} people={people} personID={personID} preparing={preview.isPending} startingAccountID={startingAccountID} />
 
@@ -94,13 +96,13 @@ export function SyncPage() {
 
         {view.conflicts.filter((item) => item.status === "open").length > 0 && (
           <section className="panel" aria-labelledby="conflicts-title">
-            <div className="panel-heading"><h2 id="conflicts-title">Needs attention</h2></div>
+            <PanelHeader id="conflicts-title" title="Needs attention" />
             <div className="conflict-list">{view.conflicts.filter((item) => item.status === "open").map((conflict) => <ConflictRow busy={busy} conflict={conflict} key={conflict.id} onResolve={(observationID) => resolve.mutate({ conflictID: conflict.id, observationID })} />)}</div>
           </section>
         )}
 
         {view.plans.length > 0 && (
-          <section className="panel table-panel" aria-labelledby="history-title"><div className="panel-heading"><h2 id="history-title">Previous initial syncs</h2></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Person</th><th>Starting server</th><th>Changes</th><th>Status</th><th>Time</th></tr></thead><tbody>{view.plans.map((plan) => <tr key={plan.id}><td><button className="detail-trigger detail-trigger--strong" disabled={busy} onClick={() => loadPlan.mutate(plan.id)} type="button">{plan.person_name}</button></td><td>{plan.baseline_name}</td><td>{plan.mutation_count}</td><td><StatusLabel state={plan.status} /></td><td>{new Date(plan.created_at).toLocaleString()}</td></tr>)}</tbody></table></div></section>
+          <section className="panel table-panel" aria-labelledby="history-title"><PanelHeader id="history-title" title="Previous initial syncs" /><div className="table-scroll"><table className="data-table"><thead><tr><th>Person</th><th>Starting server</th><th>Changes</th><th>Status</th><th>Time</th></tr></thead><tbody>{view.plans.map((plan) => <tr key={plan.id}><td><DetailButton disabled={busy} onClick={() => loadPlan.mutate(plan.id)} type="button">{plan.person_name}</DetailButton></td><td>{plan.baseline_name}</td><td>{plan.mutation_count}</td><td><StatusLabel state={plan.status} /></td><td>{new Date(plan.created_at).toLocaleString()}</td></tr>)}</tbody></table></div></section>
         )}
         <MatchDetailDialog candidate={null} item={selectedItem} onClose={() => setSelectedItem(null)} />
     </MotionPage>
@@ -140,7 +142,7 @@ export function InitialSyncSetup({ people, personID, startingAccountID, busy, pr
             </div>
           </div>
         </div>
-        <div className="initial-sync-actions"><StatefulButton active={preparing} activeContent={<><WorkingIcon active /> Preparing...</>} className="button button--primary" disabled={busy || !startingAccount || destinationMappings.length === 0} idleContent={<><Eye aria-hidden="true" /> Preview changes</>} onClick={onPreview} type="button" /></div>
+        <div className="initial-sync-actions"><StatefulButton active={preparing} activeContent={<><WorkingIcon active /> Preparing...</>} variant="primary" disabled={busy || !startingAccount || destinationMappings.length === 0} idleContent={<><Eye aria-hidden="true" /> Preview changes</>} onClick={onPreview} type="button" /></div>
       </div>
       {selectedPerson && selectedPerson.mappings.length < 2 && <p className="page-note initial-sync-note"><UsersRound aria-hidden="true" /> <span>Link at least two server users first. <Link to="/people">Open people</Link></span></p>}
     </section>

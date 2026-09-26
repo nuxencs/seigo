@@ -1,5 +1,7 @@
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
+import { Button } from "./Button";
+import { InlineMessage } from "./InlineMessage";
 import { StatefulButton } from "./StatefulButton";
 import { WorkingIcon } from "./WorkingIcon";
 
@@ -63,10 +65,10 @@ export function ConfirmationDialog({
             <p id={descriptionID}>{description}</p>
           </div>
         </div>
-        {error && <div className="message message--error confirm-dialog__error" role="alert">{error}</div>}
+        {error && <InlineMessage className="confirm-dialog__error">{error}</InlineMessage>}
         <div className="confirm-dialog__actions">
-          <button className="button" disabled={busy} onClick={close} ref={cancelRef} type="button">Cancel</button>
-          <StatefulButton active={busy} activeContent={<><WorkingIcon active /> {pendingLabel}</>} className="button button--danger" disabled={busy} idleContent={confirmLabel} onClick={onConfirm} type="button" />
+          <Button disabled={busy} onClick={close} ref={cancelRef}>Cancel</Button>
+          <StatefulButton active={busy} activeContent={<><WorkingIcon active /> {pendingLabel}</>} disabled={busy} idleContent={confirmLabel} onClick={onConfirm} variant="danger" />
         </div>
       </div>
     </dialog>

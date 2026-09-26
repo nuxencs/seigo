@@ -1,3 +1,4 @@
+import { IconButton } from "./Button";
 import { Check, Link2, Trash2, Unlink } from "lucide-react";
 import { useRef } from "react";
 import type { Person, RemoteAccount } from "../lib/api";
@@ -43,7 +44,7 @@ function PersonRow({ person, people, accounts, busy = false, unlinkingID, sugges
       {suggestions?.items.map((suggestion) => <SuggestedAccountLinks busy={busy} controls={suggestions} key={suggestion.fingerprint} suggestion={suggestion} />)}
       <AccountPicker busy={busy} groups={(query) => accountLinkGroups(people, accounts, person, query)} onLink={(accountID) => onLink(person.id, accountID)} personName={person.name} triggerRef={linkTrigger} />
     </div></td>
-    <td><Pill tone={person.initialized_at ? "success" : "warning"} title={person.initialized_at ? "Automatic sync active" : "Initial sync not complete"}>{person.initialized_at ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}{person.initialized_at ? "Sync active" : "Setup needed"}</Pill></td>
-    <td><button aria-label={`Remove ${person.name}`} className="icon-button icon-button--danger" disabled={busy} onClick={() => onRemove(person.id)} title={`Remove ${person.name}`} type="button"><Trash2 aria-hidden="true" /></button></td>
+    <td><Pill tone={person.initialized_at ? "neutral" : "warning"} title={person.initialized_at ? "Automatic sync active" : "Initial sync not complete"}>{person.initialized_at ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}{person.initialized_at ? "Sync active" : "Setup needed"}</Pill></td>
+    <td><IconButton label={`Remove ${person.name}`} variant="danger" disabled={busy} onClick={() => onRemove(person.id)} type="button"><Trash2 aria-hidden="true" /></IconButton></td>
   </tr>;
 }

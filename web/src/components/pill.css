@@ -40,7 +40,7 @@
   .pill-action--danger:hover:not(:disabled) { background: var(--color-problem-soft); color: var(--color-problem-ink); }
   .pill-action--info { color: var(--color-action-dark); }
   .pill-action--info:hover:not(:disabled) { background: var(--color-action-soft); color: var(--color-action-dark); }
-  .pill-button { cursor: pointer; justify-content: center; white-space: nowrap; }
+  .pill-button { cursor: pointer; justify-content: center; white-space: nowrap; color: var(--color-action-dark); }
   .pill-button:hover:not(:disabled), .pill-button[aria-expanded="true"] { border-color: var(--color-action); background: var(--color-action-soft); }
   .pill-button, .pill-action { transition: background-color 140ms var(--ease-out-seigo), border-color 140ms var(--ease-out-seigo), color 140ms var(--ease-out-seigo), transform 140ms var(--ease-out-seigo); }
   .pill-button:active:not(:disabled), .pill-action:active:not(:disabled) { transform: scale(0.97); }

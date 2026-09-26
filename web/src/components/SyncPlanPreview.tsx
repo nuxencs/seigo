@@ -1,3 +1,8 @@
+import { DetailButton } from "./DetailButton";
+import { Button } from "./Button";
+import { PanelHeader } from "./PanelHeader";
+import { EmptyState } from "./EmptyState";
+import { InlineMessage } from "./InlineMessage";
 import { StatusLabel } from "./StatusLabel";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Check, CheckCircle2 } from "lucide-react";
@@ -41,33 +46,27 @@ export function SyncPlanPreview({ applying, baselineName, busy, onApply, onSelec
 
   return (
     <section className="panel table-panel sync-preview" aria-labelledby="preview-title">
-      <div className="panel-heading sync-preview__heading">
-        <div>
-          <h2 id="preview-title">{plan.person_name}: {changeCount} changes</h2>
-          <p>From {baselineName}</p>
-        </div>
-        <div className="sync-preview__actions">
-          <StatusLabel state={plan.status}>{plan.status}</StatusLabel>
-          {canApply && <StatefulButton active={applying} activeContent={<><WorkingIcon active /> Applying...</>} className="button button--primary" disabled={busy || reviewUnavailable} idleContent={<><Check aria-hidden="true" />{applyLabel}</>} onClick={onApply} type="button" />}
-        </div>
-      </div>
+      <PanelHeader actions={<div className="sync-preview__actions">
+        <StatusLabel state={plan.status} />
+        {canApply && <StatefulButton active={applying} activeContent={<><WorkingIcon active /> Applying...</>} variant="primary" disabled={busy || reviewUnavailable} idleContent={<><Check aria-hidden="true" />{applyLabel}</>} onClick={onApply} type="button" />}
+      </div>} className="sync-preview__heading" description={<>From {baselineName}</>} id="preview-title" title={<>{plan.person_name}: {changeCount} changes</>} />
       {plan.status === "failed" && <p className="sync-preview__notice">Successful changes will not repeat.</p>}
       {plan.mutation_count === 0 ? (
-        <div className="empty-panel"><CheckCircle2 aria-hidden="true" /><div><h2>Nothing needs to change</h2><p>{plan.status === "applied" ? "Automatic sync is active." : "Enable automatic sync to keep future changes in sync."}</p></div></div>
+        <EmptyState description={plan.status === "applied" ? "Automatic sync is active." : "Enable automatic sync to keep future changes in sync."} icon={<CheckCircle2 aria-hidden="true" />} title="Nothing needs to change" />
       ) : (
         <>
-          {mutations.isError && <div className="sync-preview__error" role="alert"><span>{mutations.error.message}</span><button className="button button--compact" onClick={() => void mutations.refetch()} type="button">Try again</button></div>}
+          {mutations.isError && <InlineMessage actions={<Button size="compact" onClick={() => void mutations.refetch()} type="button">Try again</Button>} className="sync-preview__error">{mutations.error.message}</InlineMessage>}
           <div aria-busy={mutations.isFetching} className={`table-scroll sync-preview__table-scroll${plan.mutation_count > 50 ? " sync-preview__table-scroll--paged" : ""}`} ref={tableScroll} tabIndex={0} role="region" aria-label="Sync changes">
             <table className="data-table sync-preview__table">
               <colgroup><col /><col /><col /><col /><col /></colgroup>
               <thead><tr><th>Title</th><th>Destination</th><th>Current</th><th>New</th><th>Status</th></tr></thead>
               <tbody>{mutations.isPending ? <SyncPreviewSkeletonRows /> : (mutations.data?.mutations ?? []).map((mutation) => (
                 <tr key={mutation.id}>
-                  <SyncPreviewCell loading={loadingPage} kind="title"><button className="detail-trigger detail-trigger--strong" disabled={loadingPage} onClick={() => onSelectItem(mutation.destination)} type="button">{displayMutationTitle(mutation.destination)}</button></SyncPreviewCell>
+                  <SyncPreviewCell loading={loadingPage} kind="title"><DetailButton disabled={loadingPage} onClick={() => onSelectItem(mutation.destination)} type="button">{displayMutationTitle(mutation.destination)}</DetailButton></SyncPreviewCell>
                   <SyncPreviewCell loading={loadingPage} kind="server" secondary>{mutation.destination.connection_name}<small>{mutation.destination.account_name}</small></SyncPreviewCell>
                   <SyncPreviewCell loading={loadingPage} kind="status" secondary={mutation.from.status === "in_progress"}><PlaybackValue status={mutation.from.status} position={mutation.from.position_ms} /></SyncPreviewCell>
                   <SyncPreviewCell loading={loadingPage} kind="status" secondary={mutation.to.status === "in_progress"}><PlaybackValue status={mutation.to.status} position={mutation.to.position_ms} /></SyncPreviewCell>
-                  <SyncPreviewCell loading={loadingPage} kind="status" secondary={Boolean(mutation.error_message)}><StatusLabel state={mutation.state}>{mutation.state}</StatusLabel>{mutation.error_message && <small>{mutation.error_message}</small>}</SyncPreviewCell>
+                  <SyncPreviewCell loading={loadingPage} kind="status" secondary={Boolean(mutation.error_message)}><StatusLabel state={mutation.state} />{mutation.error_message && <small>{mutation.error_message}</small>}</SyncPreviewCell>
                 </tr>
               ))}</tbody>
             </table>

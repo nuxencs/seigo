@@ -2,6 +2,8 @@ import { Plus, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { AccountLinkGroup } from "../lib/account-link-options";
 import { PillButton } from "./Pill";
+import { InlineMessage } from "./InlineMessage";
+import { ProviderMark } from "./ProviderMark";
 import { WorkingIcon } from "./WorkingIcon";
 
 type AccountPickerProps = {
@@ -102,10 +104,10 @@ export function AccountPicker({ personName, groups: getGroups, busy, onLink, tri
     <PillButton aria-expanded={open} aria-haspopup="dialog" aria-label={`Link account to ${personName}`} disabled={busy} onClick={() => { if (popover.current && triggerRef.current && !popover.current.matches(":popover-open")) { if (!error) setQuery(""); positionPicker(popover.current, triggerRef.current); } }} popoverTarget={id} ref={triggerRef} type="button"><Plus aria-hidden="true" /> Link account</PillButton>
     <div aria-busy={Boolean(pendingID)} aria-label={`Link account to ${personName}`} className="people-table__picker" id={id} onKeyDown={navigateOptions} onToggle={(event) => { const isOpen = event.newState === "open"; setOpen(isOpen); if (isOpen) search.current?.focus({ preventScroll: true }); }} popover="auto" ref={popover} role="dialog">
       <label className="people-table__search"><Search aria-hidden="true" /><input aria-label={`Find an account for ${personName}`} onChange={(event) => setQuery(event.target.value)} placeholder="Find account or server" ref={search} value={query} /></label>
-      {error && <p className="people-table__error" role="alert">{error}</p>}
+      {error && <InlineMessage className="people-table__error" compact>{error}</InlineMessage>}
       <div className="people-table__options">
         {groups.map((group) => <section aria-labelledby={`${id}-${group.id}`} key={group.id}>
-          <h3 id={`${id}-${group.id}`}><span aria-hidden="true" className={`provider-dot provider-dot--${group.kind}`} />{group.name}</h3>
+          <h3 id={`${id}-${group.id}`}><ProviderMark kind={group.kind} />{group.name}</h3>
           {group.linked ? <p>{group.linked.name} is already linked for this server.</p> : group.accounts.length > 0 ? group.accounts.map((account) => <button data-account-option disabled={busy || Boolean(pendingID)} key={account.id} onClick={() => { void link(account.id); }} type="button"><span>{account.name}{account.credential_state === "requires_pin" && <small>PIN needed</small>}</span>{pendingID === account.id ? <><span className="sr-only">Linking...</span><WorkingIcon active /></> : <Plus aria-hidden="true" />}</button>) : <p>{query.trim() ? "No available accounts match this search." : "All accounts are already linked."}</p>}
         </section>)}
         {groups.length === 0 && <p className="people-table__no-results">{query.trim() ? "No available accounts match this search." : "No server accounts are available."}</p>}

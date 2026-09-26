@@ -67,7 +67,7 @@
   .sync-preview__actions { display: flex; align-items: center; gap: 0.75rem; }
   .sync-preview__actions .button { white-space: nowrap; }
   .sync-preview__notice { margin: 0; padding: 0.55rem 0.9rem; color: var(--color-ink-muted); font-size: 0.78rem; }
-  .sync-preview__error { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 0.9rem; background: var(--color-problem-soft); color: var(--color-problem-ink); }
+  .sync-preview__error { margin: 0; border: 0; border-bottom: 1px solid var(--color-problem-border); border-radius: 0; }
 
   .sync-preview__cell { position: relative; }
   .sync-preview__cell-content--loading { visibility: hidden; }

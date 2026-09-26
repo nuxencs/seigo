@@ -1,3 +1,7 @@
+import { DetailButton } from "../components/DetailButton";
+import { PageHeader } from "../components/PageHeader";
+import { InlineMessage } from "../components/InlineMessage";
+import { PanelHeader } from "../components/PanelHeader";
 import { StatusLabel } from "../components/StatusLabel";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
@@ -35,7 +39,7 @@ export function ActivityPage() {
   const columns = useMemo(() => columnHelper.columns([
     columnHelper.accessor("title", {
       header: "Event",
-      cell: (cell) => <div className="table-primary"><button className="detail-trigger detail-trigger--strong" onClick={() => setSelectedActivity(cell.row.original)} type="button">{cell.getValue()}</button><small>{cell.row.original.detail}</small></div>,
+      cell: (cell) => <div className="table-primary"><DetailButton onClick={() => setSelectedActivity(cell.row.original)} type="button">{cell.getValue()}</DetailButton><small>{cell.row.original.detail}</small></div>,
     }),
     columnHelper.accessor("kind", { header: "Type", cell: (cell) => plainActivityKind(cell.getValue()) }),
     columnHelper.accessor("state", { header: "Status", cell: (cell) => <StatusLabel state={cell.getValue()}>{plainActivityState(cell.getValue())}</StatusLabel> }),
@@ -55,15 +59,12 @@ export function ActivityPage() {
 
   return (
     <MotionPage>
-      <header className="page-header">
-        <div><h1>Activity</h1><p>Recent checks, changes, and items that need attention.</p></div>
-        <div className="segmented" aria-label="Filter activity">{filters.map((value) => <button aria-pressed={filter === value} key={value} onClick={() => changeFilter(value)} type="button">{activityFilterLabel(value)}</button>)}</div>
-      </header>
+      <PageHeader title="Activity" description="Recent checks, changes, and items that need attention." actions={<><div className="segmented" aria-label="Filter activity">{filters.map((value) => <button aria-pressed={filter === value} key={value} onClick={() => changeFilter(value)} type="button">{activityFilterLabel(value)}</button>)}</div></>} />
 
-      {activity.isError && <div className="message message--error" role="alert">{activity.error.message}</div>}
+      {activity.isError && <InlineMessage tone="error">{activity.error.message}</InlineMessage>}
 
       <section aria-busy={activity.isFetching} className="panel table-panel" aria-label="Activity list">
-        <div className="panel-heading"><h2>{filter === "all" ? "All activity" : activityFilterLabel(filter)}</h2><span>{visibleRange}</span></div>
+        <PanelHeader title={<>{filter === "all" ? "All activity" : activityFilterLabel(filter)}</>} actions={<><span>{visibleRange}</span></>} />
         <div className="table-scroll"><table className="data-table activity-table"><colgroup><col /><col /><col /><col /></colgroup><thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : <table.FlexRender header={header} />}</th>)}</tr>)}</thead><tbody>{activity.isPending
           ? <ActivityTableSkeletonRows />
           : page.activity.length === 0

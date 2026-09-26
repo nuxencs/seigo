@@ -1,3 +1,9 @@
+import { DetailButton } from "../components/DetailButton";
+import { PageHeader } from "../components/PageHeader";
+import { InlineMessage } from "../components/InlineMessage";
+import { PanelHeader } from "../components/PanelHeader";
+import { EmptyState } from "../components/EmptyState";
+import { Button, IconButton } from "../components/Button";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { m } from "motion/react";
@@ -6,7 +12,9 @@ import { ConnectionDetailDialog } from "../components/ConnectionDetailDialog";
 import { DetailDialog } from "../components/DetailDialog";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { MotionPage } from "../components/MotionPage";
-import { Pill } from "../components/Pill";
+import { ProviderMark } from "../components/ProviderMark";
+import { SyncDirectionField } from "../components/SyncDirectionField";
+import { SyncDirectionPill } from "../components/SyncDirectionPill";
 import { StatefulButton } from "../components/StatefulButton";
 import { WorkingIcon } from "../components/WorkingIcon";
 import { api, type AutomationView, type Connection, type ProviderKind, type SyncDirection } from "../lib/api";
@@ -163,12 +171,9 @@ export function ConnectionsPage() {
 
   return (
     <MotionPage>
-        <header className="page-header">
-          <div><h1>Servers</h1><p>Connect Plex, Jellyfin, and Emby.</p></div>
-          <button aria-haspopup="dialog" className="button button--primary" onClick={() => setShowForm(true)} type="button"><Plus aria-hidden="true" /> Add server</button>
-        </header>
+        <PageHeader title="Servers" description="Connect Plex, Jellyfin, and Emby." actions={<><Button aria-haspopup="dialog" variant="primary" onClick={() => setShowForm(true)} type="button"><Plus aria-hidden="true" /> Add server</Button></>} />
 
-        {error && <div className="message message--error" role="alert">{error}</div>}
+        {error && <InlineMessage>{error}</InlineMessage>}
 
         <DetailDialog onClose={() => setShowForm(false)} open={showForm} title="Add server" wide>
           <form className="form-grid p-0" onSubmit={submit}>
@@ -176,32 +181,32 @@ export function ConnectionsPage() {
             <label><span>Name</span><input maxLength={80} minLength={2} onChange={(event) => setName(event.target.value)} required value={name} /></label>
             <label><span>URL</span><input onChange={(event) => setBaseURL(event.target.value)} placeholder={providerDefaults[kind].url} required type="url" value={baseURL} /></label>
             <label><span>{providerDefaults[kind].credential}</span><input autoComplete="off" maxLength={4096} onChange={(event) => setToken(event.target.value)} required type="password" value={token} /><small>Encrypted before it is stored.</small></label>
-            <label className="server-create-direction"><span className="sr-only">Sync direction</span><select aria-describedby="new-server-direction-help" disabled={create.isPending} onChange={(event) => setSyncDirection(event.target.value as SyncDirection)} value={syncDirection}><option value="send_receive">Send and receive</option><option value="send_only">Send only</option></select><small id="new-server-direction-help">Send only supplies watch state and receives no changes. Accounts follow this default unless overridden.</small></label>
-            <div className="form-actions gap-2"><button className="button" onClick={() => setShowForm(false)} type="button">Cancel</button><StatefulButton active={create.isPending} activeContent={<><WorkingIcon active /> Testing...</>} className="button button--primary" disabled={create.isPending} idleContent="Test and add" type="submit" /></div>
+            <SyncDirectionField busy={create.isPending} className="server-create-direction" description="Send only supplies watch state and receives no changes. Accounts follow this default unless overridden." descriptionHidden={false} label="Sync direction" onChange={setSyncDirection} value={syncDirection} />
+            <div className="form-actions gap-2"><Button onClick={() => setShowForm(false)} type="button">Cancel</Button><StatefulButton active={create.isPending} activeContent={<><WorkingIcon active /> Testing...</>} variant="primary" disabled={create.isPending} idleContent="Test and add" type="submit" /></div>
           </form>
         </DetailDialog>
 
         <section className="panel" aria-labelledby="server-list-title">
-          <div className="panel-heading"><h2 id="server-list-title">Connected servers</h2><span>{connections.length}</span></div>
+          <PanelHeader id="server-list-title" title="Connected servers" actions={<><span>{connections.length}</span></>} />
           {query.isPending ? <LoadingSkeleton count={3} label="Loading servers" /> : connections.length === 0 ? (
-            <div className="empty-panel"><Server aria-hidden="true" /><div><h2>No servers connected</h2><p>Add a server to start.</p></div></div>
+            <EmptyState description="Add a server to start." icon={<Server aria-hidden="true" />} title="No servers connected" />
           ) : (
             <div className="server-list">
               {connections.map((connection) => {
                 const overrides = connection.accounts.filter((account) => account.sync_direction_override != null).length;
                 return (
                 <m.article className="server-row" key={connection.id}>
-                  <span className={`provider-icon provider-icon--${connection.kind}`}>{connection.kind.slice(0, 1).toUpperCase()}</span>
-                  <div className="server-row__name"><h3><button className="detail-trigger detail-trigger--heading" onClick={() => setSelectedConnectionID(connection.id)} type="button">{connection.name}</button></h3><p>{connection.server_name} {connection.server_version}</p><code>{connection.base_url}</code></div>
+                  <ProviderMark kind={connection.kind} variant="tile" />
+                  <div className="server-row__name"><h3><DetailButton emphasis="heading" onClick={() => setSelectedConnectionID(connection.id)} type="button">{connection.name}</DetailButton></h3><p>{connection.server_name} {connection.server_version}</p><code>{connection.base_url}</code></div>
                   <dl>
-                    <div><dt>Sync direction</dt><dd className="server-row__direction"><Pill tone={connection.sync_direction === "send_only" ? "info" : "neutral"}>{connection.sync_direction === "send_only" ? "Send only" : "Send and receive"}</Pill>{overrides > 0 && <small>{overrides} account {overrides === 1 ? "override" : "overrides"}</small>}</dd></div>
+                    <div><dt>Sync direction</dt><dd className="server-row__direction"><SyncDirectionPill direction={connection.sync_direction} />{overrides > 0 && <small>{overrides} account {overrides === 1 ? "override" : "overrides"}</small>}</dd></div>
                     <div><dt>Users</dt><dd>{connection.accounts.length}</dd></div>
                     <div><dt>Libraries</dt><dd>{connection.libraries.filter((library) => library.enabled).length} of {connection.libraries.filter((library) => library.supported).length}</dd></div>
                   </dl>
                   <div className="server-row__actions">
-                    <button aria-label={`Edit ${connection.name}`} className="icon-button icon-button--compact" disabled={busy} onClick={() => setSelectedConnectionID(connection.id)} title={`Edit ${connection.name}`} type="button"><Pencil aria-hidden="true" /></button>
-                    <button aria-busy={refreshingConnectionIDs.includes(connection.id)} aria-label={refreshingConnectionIDs.includes(connection.id) ? `Refreshing ${connection.name}` : `Refresh ${connection.name}`} className="icon-button icon-button--compact" disabled={busy} onClick={() => refresh.mutate(connection.id)} title={`Refresh ${connection.name}`} type="button"><WorkingIcon active={refreshingConnectionIDs.includes(connection.id)} /></button>
-                    {pendingDelete === connection.id ? <span className="confirm-actions"><button className="button button--danger button--compact" disabled={busy} onClick={() => remove.mutate(connection.id)} type="button">Remove</button><button className="button button--compact" onClick={() => setPendingDelete("")} type="button">Cancel</button></span> : <button aria-label={`Remove ${connection.name}`} className="icon-button icon-button--compact icon-button--danger" onClick={() => setPendingDelete(connection.id)} title={`Remove ${connection.name}`} type="button"><Trash2 aria-hidden="true" /></button>}
+                    <IconButton label={`Edit ${connection.name}`} size="compact" disabled={busy} onClick={() => setSelectedConnectionID(connection.id)} type="button"><Pencil aria-hidden="true" /></IconButton>
+                    <IconButton aria-busy={refreshingConnectionIDs.includes(connection.id)} label={refreshingConnectionIDs.includes(connection.id) ? `Refreshing ${connection.name}` : `Refresh ${connection.name}`} size="compact" disabled={busy} onClick={() => refresh.mutate(connection.id)} title={`Refresh ${connection.name}`} type="button"><WorkingIcon active={refreshingConnectionIDs.includes(connection.id)} /></IconButton>
+                    {pendingDelete === connection.id ? <span className="confirm-actions"><Button variant="danger" size="compact" disabled={busy} onClick={() => remove.mutate(connection.id)} type="button">Remove</Button><Button size="compact" onClick={() => setPendingDelete("")} type="button">Cancel</Button></span> : <IconButton label={`Remove ${connection.name}`} size="compact" variant="danger" onClick={() => setPendingDelete(connection.id)} type="button"><Trash2 aria-hidden="true" /></IconButton>}
                   </div>
                 </m.article>
                 );

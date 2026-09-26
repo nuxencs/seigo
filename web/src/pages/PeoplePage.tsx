@@ -1,3 +1,8 @@
+import { Button } from "../components/Button";
+import { PanelHeader } from "../components/PanelHeader";
+import { EmptyState } from "../components/EmptyState";
+import { PageHeader } from "../components/PageHeader";
+import { InlineMessage } from "../components/InlineMessage";
 import { Toggle } from "../components/Toggle";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -58,18 +63,18 @@ export function PeoplePage() {
 
   return (
     <MotionPage>
-        <header className="page-header"><div><h1>People</h1><p>Link the same person’s user account from each server.</p></div></header>
-        {error && <div className="message message--error" role="alert">{error}</div>}
+        <PageHeader title="People" description="Link the same person’s user account from each server." />
+        {error && <InlineMessage tone="error">{error}</InlineMessage>}
 
         <section className="panel form-panel form-panel--inline" aria-labelledby="add-person-title">
           <div><h2 id="add-person-title">Add person</h2><p>Use a name you will recognize.</p></div>
-          <form onSubmit={submit}><label><span className="sr-only">Name</span><input maxLength={80} onChange={(event) => setName(event.target.value)} placeholder="Person name" required value={name} /></label><button className="button button--primary" disabled={busy} type="submit"><Plus aria-hidden="true" /> Add</button></form>
+          <form onSubmit={submit}><label><span className="sr-only">Name</span><input maxLength={80} onChange={(event) => setName(event.target.value)} placeholder="Person name" required value={name} /></label><Button variant="primary" disabled={busy} type="submit"><Plus aria-hidden="true" /> Add</Button></form>
         </section>
 
         <section className="panel" aria-labelledby="people-list-title">
-          <div className="panel-heading"><div><h2 id="people-list-title">People <span className="people-table__count">{people.length}</span></h2>{suggestionsQuery.isPending && <p role="status">Checking suggested links...</p>}</div>{suggestions.length > 0 && <Toggle checked={showDismissed} label="Show hidden" onChange={(event) => setShowDismissed(event.target.checked)} />}</div>
+          <PanelHeader actions={suggestions.length > 0 && <Toggle checked={showDismissed} label="Show hidden" onChange={(event) => setShowDismissed(event.target.checked)} size="compact" />} description={suggestionsQuery.isPending ? <span role="status">Checking suggested links...</span> : undefined} id="people-list-title" title={<>People <span className="people-table__count">{people.length}</span></>} />
           {peopleQuery.isPending ? <LoadingSkeleton count={2} label="Loading people" /> : people.length === 0 && !visibleSuggestions.some((suggestion) => !suggestion.person_id) ? (
-            <div className="empty-panel"><UsersRound aria-hidden="true" /><div><h2>No people added</h2><p>Add a person, then link server users.</p>{accounts.length === 0 && <Link to="/connections">Add a server first</Link>}</div></div>
+            <EmptyState action={accounts.length === 0 && <Link to="/connections">Add a server first</Link>} description="Add a person, then link server users." icon={<UsersRound aria-hidden="true" />} title="No people added" />
           ) : (
             <PeopleTable
               accounts={accounts}

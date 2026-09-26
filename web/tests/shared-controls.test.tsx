@@ -25,6 +25,15 @@ describe("shared controls", () => {
     expect(html).toContain("pill--neutral");
   });
 
+  test("routine labels stay neutral while actionable states retain their meaning", () => {
+    for (const state of ["completed", "succeeded", "applied", "matched", "automatic", "manual", "observation", "write", "preview", "pending"]) {
+      expect(renderToStaticMarkup(<StatusLabel state={state} />)).toContain("pill--neutral");
+    }
+    for (const [state, tone] of [["conflict", "danger"], ["failed", "danger"], ["suggested", "warning"], ["running", "info"]]) {
+      expect(renderToStaticMarkup(<StatusLabel state={state} />)).toContain(`pill--${tone}`);
+    }
+  });
+
   test("an unlabeled visual toggle still has a name, checked state, and busy lock", () => {
     const html = renderToStaticMarkup(<Toggle busy checked label="Include Movies in sync" labelHidden onChange={() => {}} />);
     expect(html).toContain("Include Movies in sync");

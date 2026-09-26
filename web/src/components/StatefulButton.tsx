@@ -1,7 +1,8 @@
 import { m, useReducedMotion } from "motion/react";
-import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Button, type ButtonProps } from "./Button";
 
-type StatefulButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
+type StatefulButtonProps = Omit<ButtonProps, "children"> & {
   active: boolean;
   activeContent: ReactNode;
   idleContent: ReactNode;
@@ -34,7 +35,7 @@ export function StatefulButton({ active, activeContent, idleContent, ...props }:
   }, []);
 
   return (
-    <button {...props}>
+    <Button {...props}>
       <span
         className="button-state-frame"
         style={targetWidth !== undefined ? { width: targetWidth } : undefined}
@@ -60,6 +61,6 @@ export function StatefulButton({ active, activeContent, idleContent, ...props }:
           {activeContent}
         </m.span>
       </span>
-    </button>
+    </Button>
   );
 }

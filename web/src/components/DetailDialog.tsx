@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { IconButton } from "./Button";
 
 type DetailDialogProps = {
   children: ReactNode;
@@ -31,7 +32,7 @@ export function DetailDialog({ children, onClose, open, title, wide = false }: D
       <div className="detail-dialog__surface">
         <header className="detail-dialog__header">
           <h2 id={titleID}>{title}</h2>
-          <button aria-label="Close details" autoFocus className="icon-button" onClick={() => dialogRef.current?.close()} type="button"><X aria-hidden="true" /></button>
+          <IconButton autoFocus label="Close details" onClick={() => dialogRef.current?.close()}><X aria-hidden="true" /></IconButton>
         </header>
         <div className="detail-dialog__body">{children}</div>
       </div>

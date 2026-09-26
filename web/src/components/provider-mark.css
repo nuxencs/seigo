@@ -1,0 +1,10 @@
+@layer components {
+  .provider-mark { --provider-mark-color: #4c5860; display: inline-grid; place-items: center; flex-shrink: 0; background: var(--provider-mark-color); }
+  .provider-mark--tile { width: 29px; height: 29px; border-radius: var(--radius-control); color: white; font-size: 0.72rem; font-weight: 700; }
+  .provider-mark--dot { width: 8px; height: 8px; border-radius: 50%; }
+  .provider-mark--plex { --provider-mark-color: #d89b17; }
+  .provider-mark--plex.provider-mark--tile { color: #202020; }
+  .provider-mark--jellyfin { --provider-mark-color: #7654b9; }
+  .provider-mark--emby { --provider-mark-color: #38a058; }
+  .provider-mark--unknown { --provider-mark-color: var(--color-ink-muted); }
+}

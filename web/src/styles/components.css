@@ -82,11 +82,16 @@
   .message--error { @apply border-problem-border bg-problem-soft text-problem-ink; }
   .message--warning { @apply border-attention-border bg-attention-soft text-attention-ink; }
   .message--success { @apply border-healthy-border bg-healthy-soft text-healthy-ink; }
+  .message--info { @apply border-action bg-action-soft text-action-ink; }
+  .message--compact { @apply m-0 px-[0.7rem] py-[0.6rem] text-[0.78rem]; }
+  .message--with-actions { @apply flex items-center justify-between gap-3; }
   .panel { @apply mb-4 rounded-control border border-line bg-surface shadow-panel; }
   .panel-heading { @apply flex min-h-[45px] items-center justify-between gap-4 border-b border-line px-[0.9rem] py-[0.7rem]; }
   .panel-heading h2 { @apply inline-flex items-center gap-2; }
   .panel-heading h2 svg { @apply size-4 text-ink-muted; }
   .panel-heading > span { @apply text-[0.76rem] text-ink-muted; }
+  .panel-heading > :first-child { min-width: 0; }
+  .panel-heading__description { @apply mb-0 mt-[0.2rem] text-[0.78rem] text-ink-muted; }
   .panel-description { @apply m-0 max-w-[70ch] px-[0.9rem] pt-[0.85rem] text-ink-muted; }
   .panel-footer { @apply flex items-center justify-between gap-4 border-t border-line bg-surface-muted px-[0.9rem] py-[0.8rem]; }
   .panel-footer p { @apply m-0 text-[0.8rem] text-ink-muted; }
@@ -394,7 +399,6 @@
   .password-field input { @apply pr-[2.6rem]; }
   .password-field .icon-button { @apply absolute top-0.5 right-0.5 border-transparent; }
   .field-error { @apply text-problem; }
-  .form-error { @apply m-0 rounded-control border border-problem-border bg-problem-soft px-[0.7rem] py-[0.6rem] text-[0.78rem] text-problem-ink; }
   .sr-only { @apply absolute size-px overflow-hidden whitespace-nowrap [clip:rect(0,0,0,0)]; }
 }
 

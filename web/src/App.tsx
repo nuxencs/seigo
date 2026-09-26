@@ -1,3 +1,4 @@
+import { Button } from "./components/Button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
@@ -49,9 +50,9 @@ function AuthenticatedApp() {
       <main className="boot-state boot-state--error">
         <h1>Cannot reach seigo</h1>
         <p>{bootstrap.error.message}</p>
-        <button className="button button--primary" onClick={() => void bootstrap.refetch()} type="button">
+        <Button variant="primary" onClick={() => void bootstrap.refetch()} type="button">
           Try again
-        </button>
+        </Button>
       </main>
     );
   }

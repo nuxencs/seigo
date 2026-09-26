@@ -30,7 +30,7 @@
   .people-table__options button span { overflow-wrap: anywhere; }
   .people-table__options button svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--color-action-dark); }
   .people-table__picker footer { flex-shrink: 0; padding: 9px 12px; border-top: 1px solid var(--color-line); background: var(--color-surface-muted); color: var(--color-ink-muted); font-size: 0.68rem; }
-  .people-table__error { margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--color-problem-border); background: var(--color-problem-soft); color: var(--color-problem-ink); font-size: 0.76rem; }
+  .people-table__error { border: 0; border-bottom: 1px solid var(--color-problem-border); border-radius: 0; }
   .people-table__options button small { display: block; margin-top: 2px; color: var(--color-attention-ink); font-size: 0.68rem; }
   .people-table__options button { transition: background-color 140ms ease, color 140ms ease; }
   .people-table__picker:popover-open { animation: people-picker-enter 160ms var(--ease-out-seigo); }

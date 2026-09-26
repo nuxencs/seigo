@@ -190,5 +190,5 @@ export function PeopleDragAndLinkPrototype({ people, accounts, assign, remove }:
 }
 
 function PrototypeSyncState({ person }: { person: Person }) {
-  return <Pill tone={person.initialized_at ? "success" : "warning"}>{person.initialized_at ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}{person.initialized_at ? "Sync active" : "Setup needed"}</Pill>;
+  return <Pill tone={person.initialized_at ? "neutral" : "warning"}>{person.initialized_at ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}{person.initialized_at ? "Sync active" : "Setup needed"}</Pill>;
 }

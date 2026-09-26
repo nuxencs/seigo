@@ -1,3 +1,4 @@
+import { IconButton } from "./Button";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
@@ -109,12 +110,12 @@ export function AppShell() {
         <div className="sidebar__footer">
           <div className="sidebar__session">
             <span className="sidebar__username" title={username}>{username}</span>
-            <button aria-busy={signingOut} aria-label="Sign out" className="icon-button sidebar__button sidebar__logout" disabled={signingOut} onClick={() => void signOut()} title={`Sign out (${username})`} type="button">
+            <IconButton aria-busy={signingOut} label="Sign out" className="sidebar__button sidebar__logout" disabled={signingOut} onClick={() => void signOut()} title={`Sign out (${username})`} type="button">
               {signingOut ? <WorkingIcon active /> : <LogOut aria-hidden="true" />}
-            </button>
-            <button aria-controls="sidebar-navigation" aria-expanded={!collapsed} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} className="icon-button sidebar__button sidebar__toggle" onClick={toggleSidebar} title={collapsed ? "Expand sidebar" : "Collapse sidebar"} type="button">
+            </IconButton>
+            <IconButton aria-controls="sidebar-navigation" aria-expanded={!collapsed} label={collapsed ? "Expand sidebar" : "Collapse sidebar"} className="sidebar__button sidebar__toggle" onClick={toggleSidebar} type="button">
               {collapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
-            </button>
+            </IconButton>
           </div>
         </div>
       </aside>
@@ -149,9 +150,9 @@ function ThemeButton({ preference, onChange }: { preference: ThemePreference; on
   const next = themeOrder[(themeOrder.indexOf(preference) + 1) % themeOrder.length];
   const Icon = preference === "dark" ? Moon : preference === "light" ? Sun : Monitor;
   return (
-    <button
-      aria-label={`Theme: ${preference}. Select ${next} theme.`}
-      className="icon-button theme-button"
+    <IconButton
+      label={`Theme: ${preference}. Select ${next} theme.`}
+      className="theme-button"
       onClick={() => onChange(next)}
       title={`Theme: ${preference}`}
       type="button"
@@ -159,6 +160,6 @@ function ThemeButton({ preference, onChange }: { preference: ThemePreference; on
       <m.span animate={{ opacity: 1, rotate: 0, scale: 1 }} initial={{ opacity: 0, rotate: -12, scale: 0.8 }} key={preference}>
         <Icon aria-hidden="true" />
       </m.span>
-    </button>
+    </IconButton>
   );
 }

@@ -255,6 +255,8 @@ Components are small, direct, and consistent. Lucide is the interface icon pack.
 
 ### Buttons
 
+Use `Button` for boxed actions, `IconButton` for named icon actions, and `DetailButton` for record names that open details. `StatefulButton` composes `Button` and keeps its content width stable during work. Native button attributes and refs pass through. The default button type is `button`; form submission must set `type="submit"`. Navigation keeps typed router links.
+
 - **Shape:** 3px radius and 35px height. Compact buttons use a 30px height.
 - **Primary:** Action blue background, dark-blue border, white text, and `0.42rem 0.8rem` padding.
 - **Hover / Focus:** Hover changes primary buttons to dark blue. Secondary buttons use a slightly darker border and pale gray fill. Keyboard focus uses a 2px blue outline with a 2px offset.
@@ -268,9 +270,13 @@ Components are small, direct, and consistent. Lucide is the interface icon pack.
 - **Style:** Use `Pill` for non-interactive labels. Compact labels have a 22px minimum height, 3px corners, a 1px border, `2px 7px` padding, and 0.68rem text. Regular account pills have a 32px minimum height and 0.74rem text. Both sizes share semantic surface, border, and text colors.
 - **Composition:** `Pill` is the small visual base. `StatusLabel` maps domain states to its semantic tones. `ActionPill` adds a leading group of `PillAction` buttons; `AccountChip` adds account identity and direction. `PillButton` is a native button with the same base styles. Keep independent actions as sibling buttons, each with an accessible name. Support soft, outlined, and dashed suggestion variants through shared styles, not page-specific copies.
 - **Value:** Show a label when it explains state, a required action, or a sync direction. Omit routine Ready and Available labels. Preserve PIN warnings, unsupported libraries, failures, and progress.
-- **State:** Green is good or completed. Blue is running or informational. Amber is pending or needs review. Red is blocked, failed, or degraded. Each tag contains a clear state word.
+- **State:** Keep routine states neutral, including completed, matched, sync active, event kinds, and both sync directions. Blue marks active work. Amber marks a required step or review. Red marks blocked, failed, or degraded states. Dashed suggestion pills use blue to show a pending choice. Each status label contains a clear state word. Do not use color merely to distinguish categories.
 
 ### Cards / Containers
+
+Use `PageHeader` for page titles, descriptions, and actions. Use `PanelHeader` for section titles, counts, and controls. Its optional ID belongs to the heading so the section can reference it. Use the compact `Toggle` in panel headings; showing **Show hidden** must not change the heading height.
+
+Use `InlineMessage` for persistent errors and notices. Error messages use an alert role, other tones use a status role, and callers can override it. Compact form errors retain their ID for field or form descriptions. Retry actions share the message row. Use `EmptyState` for empty panels and lists, with an optional title, icon, and next action. Keep empty table content in a spanning cell to preserve table semantics.
 
 - **Corner Style:** Small 3px radius.
 - **Background:** White over the page-gray workspace. Use the muted surface for panel footers and subordinate rows.
@@ -279,6 +285,8 @@ Components are small, direct, and consistent. Lucide is the interface icon pack.
 - **Internal Padding:** Most panel content uses 0.75rem to 0.9rem. Page sections use a 1rem vertical rhythm.
 
 ### Inputs / Fields
+
+Use `SyncDirectionField` for server creation, server defaults, and account overrides. Only account fields offer **Server default**. Keep accessible labels, associated help text, and busy locking inside the shared field. Data changes and cache updates remain in the caller. `SyncDirectionIcon` and `SyncDirectionPill` use the same direction vocabulary. Use `ProviderMark` for small provider dots and server tiles.
 
 - **Style:** 35px minimum height, white background, strong divider border, 3px radius, and `0.4rem 0.55rem` padding.
 - **Focus:** A 2px blue outline with a 2px offset.
@@ -326,7 +334,7 @@ When a button changes between idle and working states, transition its icon, labe
 
 Use a compact People table with Person, Linked accounts, and Sync columns. Keep linked accounts in small labels with account and server names. Put the unlink control inside the left edge of each label. Keep **Link account** beside the labels. It opens a searchable popover with accounts grouped by server. Close the popover after a successful link; retain the search and show an error when linking fails. Show pending state and prevent duplicate submissions. Preserve keyboard navigation, Escape, outside-click dismissal, and focus return. Reposition the popover when the viewport changes. Stack each record on narrow screens.
 
-Use the shared subtle control radius for account labels, the link action, and sync status. Add short hover, press, and entry feedback with a reduced-motion alternative. Mark **Send only** accounts with a small outward arrow and an accessible description. Keep direction controls in server management: **Send only** supplies state and receives no writes; **Send and receive** supplies and receives state. Sync direction does not establish an authoritative source. Retain confirmation for removing a Person.
+Use the shared subtle control radius for account labels, the link action, and sync status. Add short hover, press, and entry feedback with a reduced-motion alternative. Mark **Send only** accounts with an up-right arrow. Mark **Send and receive** accounts with opposing up-right and down-left arrows. Both icons stay neutral and include a tooltip and accessible description. Keep direction controls in server management: **Send only** supplies state and receives no writes; **Send and receive** supplies and receives state. Sync direction does not establish an authoritative source. Retain confirmation for removing a Person.
 
 On People, suggest exact normalized display-name matches only when the accounts come from different servers. If all accounts are unmapped, show a proposed row in the People table with an editable name. Keep its normal height equal to existing rows: use a 32px name field with an accessible label and no visible label above it. Let validation messages and wrapped accounts expand the row when needed. If one account already belongs to a Person, place only the additional proposed accounts inline beside that Person's linked account labels. Group the accept check mark and dismissal icon on the left inside the suggested pill. Use the same button width and icon size as the unlink control. Keep the two buttons adjacent, with the standard gap only before the account content. Use a dashed action-colored outline to distinguish a suggestion from a confirmed link. Keep all accounts in one suggestion within the same pill because approval and dismissal apply to the complete group. Use explicit accessible labels and tooltips that name every affected account. Do not add a separate suggestion heading, divider, or action row. Put **Show hidden** in the table heading and use a restore icon inside hidden suggestion pills. Do not use a separate suggestion card list. Do not create an approval when accounts already belong to different People or when one server has multiple same-name candidates.
 

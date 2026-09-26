@@ -13,6 +13,6 @@ export function Pill({ tone, size, variant, className, ...props }: PillProps) {
   return <span {...props} className={pillClasses({ tone, size, variant }, className)} />;
 }
 
-export function PillButton({ tone = "info", size = "regular", variant = "suggested", className, children, type = "button", ...props }: ComponentProps<"button"> & PillStyle) {
+export function PillButton({ tone = "neutral", size = "regular", variant = "suggested", className, children, type = "button", ...props }: ComponentProps<"button"> & PillStyle) {
   return <button {...props} className={pillClasses({ tone, size, variant }, `pill-button ${className ?? ""}`)} type={type}>{children}</button>;
 }

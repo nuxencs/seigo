@@ -1,3 +1,8 @@
+import { DetailButton } from "../components/DetailButton";
+import { PageHeader } from "../components/PageHeader";
+import { InlineMessage } from "../components/InlineMessage";
+import { PanelHeader } from "../components/PanelHeader";
+import { EmptyState } from "../components/EmptyState";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, CheckCircle2, Clock3, Server, UsersRound } from "lucide-react";
@@ -5,6 +10,7 @@ import { useState } from "react";
 import { ActivityDetailDialog } from "../components/ActivityDetailDialog";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { MotionPage } from "../components/MotionPage";
+import { ProviderMark } from "../components/ProviderMark";
 import { StatefulButton } from "../components/StatefulButton";
 import { WorkingIcon } from "../components/WorkingIcon";
 import { api, type ActivityItem } from "../lib/api";
@@ -46,15 +52,9 @@ export function OverviewPage() {
 
   return (
     <MotionPage className="page overview-page">
-        <header className="page-header">
-          <div>
-            <h1>Overview</h1>
-            <p>Watch-state sync for Plex, Jellyfin, and Emby.</p>
-          </div>
-          <StatefulButton active={syncPending} activeContent={<><WorkingIcon active /> Syncing...</>} aria-busy={syncPending} className="button button--primary button--compact" disabled={syncPending} idleContent={<><WorkingIcon active={false} /> Sync now</>} onClick={() => reconcile.mutate()} type="button" />
-        </header>
+        <PageHeader title="Overview" description="Watch-state sync for Plex, Jellyfin, and Emby." actions={<><StatefulButton active={syncPending} activeContent={<><WorkingIcon active /> Syncing...</>} aria-busy={syncPending} variant="primary" size="compact" disabled={syncPending} idleContent={<><WorkingIcon active={false} /> Sync now</>} onClick={() => reconcile.mutate()} type="button" /></>} />
 
-        {error && <div className="message message--error" role="alert">{error}</div>}
+        {error && <InlineMessage>{error}</InlineMessage>}
 
         <section className={`health-panel health-panel--${state}`} aria-labelledby="sync-status-title">
           <span className="health-panel__icon">
@@ -78,7 +78,7 @@ export function OverviewPage() {
 
         {needsSetup && (
           <section className="panel setup-panel" aria-labelledby="setup-title">
-            <div className="panel-heading"><h2 id="setup-title">Finish setup</h2></div>
+            <PanelHeader id="setup-title" title="Finish setup" />
             <ol className="setup-list">
               <li className={(data?.counts.connections ?? 0) > 0 ? "is-complete" : ""}>
                 <CheckCircle2 aria-hidden="true" />
@@ -96,12 +96,12 @@ export function OverviewPage() {
 
         <div className="overview-grid">
           <section className="panel" aria-labelledby="servers-title">
-            <div className="panel-heading"><h2 id="servers-title">Servers</h2><Link to="/connections">Manage</Link></div>
-            {overview.isPending ? <LoadingSkeleton count={3} label="Loading servers" /> : !data?.connections.length ? <EmptyRow text="No servers connected." /> : (
+            <PanelHeader id="servers-title" title="Servers" actions={<><Link to="/connections">Manage</Link></>} />
+            {overview.isPending ? <LoadingSkeleton count={3} label="Loading servers" /> : !data?.connections.length ? <EmptyState description="No servers connected." icon={<Clock3 aria-hidden="true" />} /> : (
               <div className="compact-list">
                 {data.connections.map((connection) => (
                   <div className="compact-row compact-row--server" key={connection.id}>
-                    <span className={`provider-icon provider-icon--${connection.kind}`}>{connection.kind.slice(0, 1).toUpperCase()}</span>
+                    <ProviderMark kind={connection.kind} variant="tile" />
                     <div><strong>{connection.name}</strong><small>{connection.server_name} {connection.server_version}</small></div>
                     <span>{connection.accounts.length} users</span>
                   </div>
@@ -111,13 +111,13 @@ export function OverviewPage() {
           </section>
 
           <section className="panel" aria-labelledby="activity-title">
-            <div className="panel-heading"><h2 id="activity-title">Recent activity</h2><Link search={{ kind: "all", page: 1 }} to="/activity">View all</Link></div>
-            {overview.isPending ? <LoadingSkeleton count={4} label="Loading recent activity" /> : !data?.activity.length ? <EmptyRow text="No sync activity yet." /> : (
+            <PanelHeader id="activity-title" title="Recent activity" actions={<><Link search={{ kind: "all", page: 1 }} to="/activity">View all</Link></>} />
+            {overview.isPending ? <LoadingSkeleton count={4} label="Loading recent activity" /> : !data?.activity.length ? <EmptyState description="No sync activity yet." icon={<Clock3 aria-hidden="true" />} /> : (
               <div className="compact-list">
                 {data.activity.slice(0, 6).map((item) => (
                   <div className="compact-row activity-row" key={item.id}>
                     <span className={`event-dot event-dot--${item.state}`} aria-hidden="true" />
-                    <div><button className="detail-trigger detail-trigger--strong" onClick={() => setSelectedActivity(item)} type="button">{item.title}</button><small>{item.detail}</small></div>
+                    <div><DetailButton onClick={() => setSelectedActivity(item)} type="button">{item.title}</DetailButton><small>{item.detail}</small></div>
                     <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>
                   </div>
                 ))}
@@ -130,9 +130,6 @@ export function OverviewPage() {
   );
 }
 
-function EmptyRow({ text }: { text: string }) {
-  return <div className="empty-row"><Clock3 aria-hidden="true" /><span>{text}</span></div>;
-}
 
 function formatTime(value?: string) {
   if (!value) return "Not yet";
