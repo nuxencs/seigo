@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -17,6 +18,18 @@ import (
 )
 
 type largeSyncAdapter struct{ syncFixtureAdapter }
+
+type previewInventoryRepository struct {
+	*storage.Store
+	blockFullView bool
+}
+
+func (repository *previewInventoryRepository) InventoryView(ctx context.Context) (inventory.View, error) {
+	if repository.blockFullView {
+		return inventory.View{}, errors.New("preview must not load the full inventory")
+	}
+	return repository.Store.InventoryView(ctx)
+}
 
 func (adapter *largeSyncAdapter) ReadInventory(_ context.Context, request providers.InventoryRequest) ([]providers.InventoryItem, error) {
 	adapter.mu.Lock()
@@ -51,7 +64,8 @@ func TestApplyIncludesMutationsOutsidePreviewPage(t *testing.T) {
 	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
 	connectionService := connections.NewService(store, registry, secretManager)
 	peopleService := people.NewService(store)
-	inventoryService := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
+	inventoryRepository := &previewInventoryRepository{Store: store}
+	inventoryService := inventory.NewService(inventoryRepository, connectionService, peopleService, registry, zerolog.Nop())
 	service := syncdomain.NewService(store, inventoryService, connectionService, peopleService, registry, zerolog.Nop())
 	person, err := peopleService.Create(ctx, "Alex")
 	if err != nil {
@@ -73,9 +87,18 @@ func TestApplyIncludesMutationsOutsidePreviewPage(t *testing.T) {
 	if _, err := inventoryService.Scan(ctx); err != nil {
 		t.Fatalf("Scan(): %v", err)
 	}
+	inventoryRepository.blockFullView = true
 	plan, err := service.Preview(ctx, person.ID, baselineAccountID)
 	if err != nil || plan.MutationCount != 1001 {
 		t.Fatalf("Preview() mutation count = %d, error %v", plan.MutationCount, err)
+	}
+	for _, mutation := range plan.Mutations {
+		if mutation.Destination.Title == "" || len(mutation.Destination.DirectIDs) != 1 || mutation.Destination.PersonID != person.ID {
+			t.Fatal("preview must retain destination details")
+		}
+	}
+	if _, err := service.Preview(ctx, person.ID, baselineAccountID); err != nil {
+		t.Fatalf("repeated Preview(): %v", err)
 	}
 	page, err := service.PlanMutations(ctx, plan.ID, syncdomain.MutationPageRequest{Limit: 50})
 	if err != nil || len(page.Mutations) != 50 {

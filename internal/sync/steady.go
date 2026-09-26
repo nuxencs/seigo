@@ -53,7 +53,7 @@ func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefre
 	if err != nil {
 		return ReconcileReport{}, err
 	}
-	view, err := service.inventory.PlaybackView(ctx)
+	view, err := service.inventory.PlaybackView(ctx, "")
 	if err != nil {
 		return ReconcileReport{}, err
 	}
@@ -224,7 +224,7 @@ func (service *Service) ResolveConflict(ctx context.Context, conflictID, observa
 	if err := service.repository.SavePlaybackProjection(ctx, selected, now); err != nil {
 		return ReconcileReport{}, err
 	}
-	view, err := service.inventory.PlaybackView(ctx)
+	view, err := service.inventory.PlaybackView(ctx, "")
 	if err != nil {
 		return ReconcileReport{}, err
 	}

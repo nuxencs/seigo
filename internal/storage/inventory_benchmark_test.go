@@ -70,7 +70,7 @@ func BenchmarkInventoryViews(b *testing.B) {
 		run  func() error
 	}{
 		{name: "full", run: func() error { _, err := store.InventoryView(ctx); return err }},
-		{name: "playback", run: func() error { _, err := store.PlaybackInventory(ctx); return err }},
+		{name: "playback", run: func() error { _, err := store.PlaybackInventory(ctx, ""); return err }},
 	}
 	for _, benchmark := range benchmarks {
 		b.Run(benchmark.name, func(b *testing.B) {

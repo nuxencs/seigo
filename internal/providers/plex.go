@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -154,13 +155,13 @@ func (adapter *PlexAdapter) DiscoverLibraries(ctx context.Context, endpoint Endp
 }
 
 func (adapter *PlexAdapter) ReadInventory(ctx context.Context, request InventoryRequest) ([]InventoryItem, error) {
-	read := func(mediaType int) ([]plexMediaItem, error) {
+	read := func(mediaType int, visit func([]plexMediaItem)) error {
 		const pageSize = 1000
 		query := url.Values{}
 		query.Set("type", strconv.Itoa(mediaType))
 		query.Set("includeGuids", "1")
 		path := "/library/sections/" + url.PathEscape(request.LibraryRemoteID) + "/all?" + query.Encode()
-		result := make([]plexMediaItem, 0)
+		readCount := 0
 		for start := 0; ; start += pageSize {
 			var response struct {
 				MediaContainer struct {
@@ -172,43 +173,44 @@ func (adapter *PlexAdapter) ReadInventory(ctx context.Context, request Inventory
 			headers.Set("X-Plex-Container-Start", strconv.Itoa(start))
 			headers.Set("X-Plex-Container-Size", strconv.Itoa(pageSize))
 			if err := adapter.serverClient.getJSONWithHeaders(ctx, request.Endpoint, path, headers, &response); err != nil {
-				return nil, err
+				return err
 			}
-			result = append(result, response.MediaContainer.Metadata...)
+			visit(response.MediaContainer.Metadata)
+			readCount += len(response.MediaContainer.Metadata)
 			if len(response.MediaContainer.Metadata) < pageSize ||
-				(response.MediaContainer.TotalSize > 0 && len(result) >= response.MediaContainer.TotalSize) {
+				(response.MediaContainer.TotalSize > 0 && readCount >= response.MediaContainer.TotalSize) {
 				break
 			}
 		}
-		return result, nil
+		return nil
 	}
 
-	result := make([]InventoryItem, 0)
-	if request.CollectionType == "movie" {
-		movies, err := read(1)
-		if err != nil {
+	seriesIDs := make(map[string][]ProviderID)
+	remoteType, mediaType := 1, MediaMovie
+	if request.CollectionType != "movie" {
+		remoteType, mediaType = 4, MediaEpisode
+		if err := read(2, func(shows []plexMediaItem) {
+			for _, show := range shows {
+				seriesIDs[show.RatingKey] = parsePlexGUIDs(show.GUIDs)
+			}
+		}); err != nil {
 			return nil, err
 		}
-		for _, value := range movies {
-			result = append(result, plexInventoryItem(value, MediaMovie, nil))
+	}
+	// Convert each page before reading the next; raw metadata does not span the library.
+	pages := make([][]InventoryItem, 0)
+	if err := read(remoteType, func(values []plexMediaItem) {
+		page := make([]InventoryItem, len(values))
+		for index, value := range values {
+			page[index] = plexInventoryItem(value, mediaType, seriesIDs[value.GrandparentRatingKey])
 		}
-		return result, nil
-	}
-
-	shows, err := read(2)
-	if err != nil {
+		pages = append(pages, page)
+	}); err != nil {
 		return nil, err
 	}
-	seriesIDs := make(map[string][]ProviderID, len(shows))
-	for _, show := range shows {
-		seriesIDs[show.RatingKey] = parsePlexGUIDs(show.GUIDs)
-	}
-	episodes, err := read(4)
-	if err != nil {
-		return nil, err
-	}
-	for _, value := range episodes {
-		result = append(result, plexInventoryItem(value, MediaEpisode, seriesIDs[value.GrandparentRatingKey]))
+	result := slices.Concat(pages...)
+	if result == nil {
+		result = []InventoryItem{}
 	}
 	return result, nil
 }

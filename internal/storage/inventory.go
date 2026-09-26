@@ -438,8 +438,9 @@ func (store *Store) ListAccountItems(ctx context.Context) ([]inventory.AccountIt
 	return store.listAccountItems(ctx, store.accountItemSelect().OrderBy("account_mappings.person_id ASC", "account_items.id ASC"))
 }
 
-func (store *Store) PlaybackInventory(ctx context.Context) (inventory.PlaybackView, error) {
-	query, args, err := store.builder.Select(
+// PlaybackInventory reads playback state for one person, or all people when personID is empty.
+func (store *Store) PlaybackInventory(ctx context.Context, personID string) (inventory.PlaybackView, error) {
+	builder := store.builder.Select(
 		"account_items.id", "account_mappings.person_id", "account_items.remote_account_id", "remote_accounts.name",
 		"server_items.library_id", "server_items.connection_id", "connections.name", "server_items.provider_kind",
 		"server_items.remote_id", "account_items.playback_status", "account_items.playback_position_ms",
@@ -451,7 +452,11 @@ func (store *Store) PlaybackInventory(ctx context.Context) (inventory.PlaybackVi
 		Join("remote_accounts ON remote_accounts.id = account_items.remote_account_id").
 		Join("connections ON connections.id = server_items.connection_id").
 		LeftJoin("source_matches ON source_matches.server_item_id = server_items.id").
-		OrderBy("account_mappings.person_id ASC", "account_items.id ASC").ToSql()
+		OrderBy("account_mappings.person_id ASC", "account_items.id ASC")
+	if personID != "" {
+		builder = builder.Where(sq.Eq{"account_mappings.person_id": personID})
+	}
+	query, args, err := builder.ToSql()
 	if err != nil {
 		return inventory.PlaybackView{}, fmt.Errorf("build playback inventory query: %w", err)
 	}
@@ -733,7 +738,11 @@ func (store *Store) inventoryGroups(ctx context.Context, request inventory.PageR
 	base := store.builder.Select("source_matches.canonical_id").From("server_items").
 		Join("source_matches ON source_matches.server_item_id = server_items.id")
 	base = store.applyInventoryItemFilters(base, request)
-	countQuery, countArgs, err := base.RemoveColumns().Columns("COUNT(DISTINCT source_matches.canonical_id)").ToSql()
+	count := store.builder.Select("COUNT(DISTINCT source_matches.canonical_id)").From("source_matches")
+	if request.MediaType != "" || request.Query != "" {
+		count = count.Join("server_items ON server_items.id = source_matches.server_item_id")
+	}
+	countQuery, countArgs, err := store.applyInventoryItemFilters(count, request).ToSql()
 	if err != nil {
 		return nil, 0, fmt.Errorf("build media group count query: %w", err)
 	}
@@ -919,9 +928,10 @@ func (store *Store) inventorySummary(ctx context.Context, mediaType providers.Me
 		"COALESCE(SUM(CASE WHEN source_matches.status IN ('automatic', 'manual') THEN 1 ELSE 0 END), 0)",
 		"COALESCE(SUM(CASE WHEN source_matches.status = 'unmatched' THEN 1 ELSE 0 END), 0)",
 		"COALESCE((SELECT MAX(scanned_at_unix) FROM account_items), 0)",
-	).From("server_items").LeftJoin("source_matches ON source_matches.server_item_id = server_items.id")
+	).From("source_matches")
 	if mediaType != "" {
-		summaryBuilder = summaryBuilder.Where(sq.Eq{"server_items.media_type": mediaType})
+		summaryBuilder = summaryBuilder.Join("server_items ON server_items.id = source_matches.server_item_id").
+			Where(sq.Eq{"server_items.media_type": mediaType})
 	}
 	query, args, err := summaryBuilder.ToSql()
 	if err != nil {

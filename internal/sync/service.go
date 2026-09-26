@@ -95,7 +95,7 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 		receivingAccounts[mapping.Account.ID] = mapping.Account.SyncDirection == connections.SendAndReceive
 	}
 
-	view, err := service.inventory.View(ctx)
+	view, err := service.inventory.PlaybackView(ctx, personID)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -108,21 +108,22 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 		ID: planID, PersonID: personID, PersonName: selected.Name, BaselineAccountID: baselineAccountID,
 		BaselineName: baselineName, Status: PlanPreview, CreatedAt: now, Mutations: []Mutation{},
 	}
-	byCanonical := make(map[string][]inventory.AccountItem)
-	observations := make([]Observation, 0)
-	for _, item := range view.Items {
+	byCanonical := make(map[string][]*inventory.PlaybackItem)
+	observations := make([]Observation, 0, len(view.Items))
+	for index := range view.Items {
+		item := &view.Items[index]
 		if item.PersonID != personID || item.CanonicalID == "" {
 			continue
 		}
 		byCanonical[item.CanonicalID] = append(byCanonical[item.CanonicalID], item)
-		observations = append(observations, observedItem(item, now))
+		observations = append(observations, observedItem(*item, now))
 	}
 	for canonicalID, items := range byCanonical {
-		var baseline *inventory.AccountItem
+		var baseline *inventory.PlaybackItem
 		for index := range items {
 			if items[index].RemoteAccountID == baselineAccountID &&
 				(items[index].MatchStatus == inventory.MatchAutomatic || items[index].MatchStatus == inventory.MatchManual) {
-				baseline = &items[index]
+				baseline = items[index]
 				break
 			}
 		}
@@ -143,9 +144,29 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 				string(baseline.Playback.Status), strconv.FormatInt(baseline.Playback.PositionMS, 10), strconv.FormatInt(baseline.Playback.DurationMS, 10))
 			plan.Mutations = append(plan.Mutations, Mutation{
 				ID: mutationID, PlanID: planID, IdempotencyKey: key, CanonicalID: canonicalID,
-				Destination: destination, From: destination.Playback, To: baseline.Playback, State: MutationPending,
+				Destination: inventory.AccountItem{ID: destination.ID}, From: destination.Playback, To: baseline.Playback, State: MutationPending,
 			})
 		}
+	}
+	// Only proposed destinations need media details for preview pages and provider writes.
+	destinationIDs := make([]string, 0, len(plan.Mutations))
+	for _, mutation := range plan.Mutations {
+		destinationIDs = append(destinationIDs, mutation.Destination.ID)
+	}
+	destinations, err := service.inventory.Lookup(ctx, inventory.LookupRequest{SourceIDs: destinationIDs})
+	if err != nil {
+		return Plan{}, fmt.Errorf("load preview destinations: %w", err)
+	}
+	byID := make(map[string]*inventory.AccountItem, len(destinations))
+	for index := range destinations {
+		byID[destinations[index].ID] = &destinations[index]
+	}
+	for index := range plan.Mutations {
+		destination := byID[plan.Mutations[index].Destination.ID]
+		if destination == nil || destination.PersonID != personID {
+			return Plan{}, errors.New("preview destination is no longer linked to this Person")
+		}
+		plan.Mutations[index].Destination = *destination
 	}
 	if err := service.repository.SaveSyncPreview(ctx, personID, baselineAccountID, plan, observations); err != nil {
 		return Plan{}, fmt.Errorf("save sync preview: %w", err)
@@ -326,7 +347,7 @@ func playbackEqual(left, right providers.Playback) bool {
 	return true
 }
 
-func observedItem(item inventory.AccountItem, observedAt time.Time) Observation {
+func observedItem(item inventory.PlaybackItem, observedAt time.Time) Observation {
 	fingerprint := id.Derive("playback-observation", item.ID, string(item.Playback.Status),
 		strconv.FormatInt(item.Playback.PositionMS, 10), strconv.FormatInt(item.Playback.DurationMS, 10),
 		strconv.FormatInt(item.Playback.LastPlayedAt.Unix(), 10))

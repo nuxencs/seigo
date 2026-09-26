@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -239,7 +241,7 @@ func testConnectionAndPeopleStore(t *testing.T, store *Store, now time.Time) {
 	if err != nil || len(updatedItems) != 1 || updatedItems[0].Playback.Status != providers.PlaybackInProgress || updatedItems[0].Playback.PositionMS != 45_000 {
 		t.Fatalf("updated account playback = %#v, %v", updatedItems, err)
 	}
-	playbackView, err := store.PlaybackInventory(context.Background())
+	playbackView, err := store.PlaybackInventory(t.Context(), "")
 	if err != nil || len(playbackView.Items) != 2 {
 		t.Fatalf("PlaybackInventory() = %#v, %v", playbackView, err)
 	}
@@ -385,6 +387,32 @@ func testConnectionAndPeopleStore(t *testing.T, store *Store, now time.Time) {
 		EventKind: "observed", Playback: providers.Playback{Status: providers.PlaybackUnwatched},
 		ObservedAt: now, Provenance: "test", Fingerprint: "fingerprint-1",
 	}
+	t.Run("preview rolls back earlier batches", func(t *testing.T) {
+		observations := make([]syncdomain.Observation, 51)
+		for index := range observations {
+			observations[index] = observation
+			observations[index].ID = fmt.Sprintf("rollback-observation-%d", index)
+			observations[index].Fingerprint = fmt.Sprintf("rollback-fingerprint-%d", index)
+		}
+		observations[50].RemoteAccountID = "missing-account"
+		if err := store.SaveSyncPreview(t.Context(), personOne.ID, accountOne.ID, plan, observations); err == nil {
+			t.Fatal("preview with an invalid observation must fail")
+		}
+		for _, table := range []string{"sync_plans", "sync_mutations", "playback_observations"} {
+			var count int
+			if err := store.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("failed preview left %d rows in %s: %v", count, table, err)
+			}
+		}
+		var baseline sql.NullString
+		query, args, err := store.builder.Select("baseline_account_id").From("people").Where("id = ?", personOne.ID).ToSql()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.db.QueryRowContext(t.Context(), query, args...).Scan(&baseline); err != nil || baseline.Valid {
+			t.Fatalf("failed preview changed the baseline: %v", err)
+		}
+	})
 	if err := store.SaveSyncPreview(context.Background(), personOne.ID, accountOne.ID, plan, []syncdomain.Observation{observation}); err != nil {
 		t.Fatalf("SaveSyncPreview() error = %v", err)
 	}

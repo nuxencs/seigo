@@ -112,7 +112,13 @@ func (adapter *MediaBrowserAdapter) ReadInventory(ctx context.Context, request I
 		} `json:"UserData"`
 	}
 
-	all := make([]item, 0)
+	type convertedItem struct {
+		item     InventoryItem
+		seriesID string
+	}
+	seriesIDs := make(map[string][]ProviderID)
+	pages := make([][]convertedItem, 0)
+	itemCount, readCount := 0, 0
 	for start := 0; ; start += pageSize {
 		query := url.Values{}
 		query.Set("ParentId", request.LibraryRemoteID)
@@ -131,43 +137,51 @@ func (adapter *MediaBrowserAdapter) ReadInventory(ctx context.Context, request I
 		if err := adapter.client.getJSON(ctx, request.Endpoint, path, &response); err != nil {
 			return nil, err
 		}
-		all = append(all, response.Items...)
-		if len(response.Items) < pageSize || len(all) >= response.TotalRecordCount {
+		page := make([]convertedItem, 0, len(response.Items))
+		for _, value := range response.Items {
+			mediaType := MediaType("")
+			switch value.Type {
+			case "Series":
+				if value.ID != "" {
+					seriesIDs[value.ID] = normalizeProviderIDs(value.ProviderIDs)
+				}
+				continue
+			case "Movie":
+				mediaType = MediaMovie
+			case "Episode":
+				mediaType = MediaEpisode
+			default:
+				continue
+			}
+			lastPlayedAt, _ := time.Parse(time.RFC3339Nano, value.UserData.LastPlayedDate)
+			status := PlaybackUnwatched
+			if value.UserData.Played {
+				status = PlaybackWatched
+			} else if value.UserData.PlaybackPositionTicks > 0 {
+				status = PlaybackInProgress
+			}
+			page = append(page, convertedItem{seriesID: value.SeriesID, item: InventoryItem{
+				RemoteID: value.ID, Type: mediaType, Title: value.Name, Year: value.ProductionYear,
+				SeriesTitle: value.SeriesName, SeasonNumber: value.ParentIndexNumber, EpisodeNumber: value.IndexNumber,
+				DurationMS: value.RunTimeTicks / 10_000, Path: value.Path,
+				DirectIDs: normalizeProviderIDs(value.ProviderIDs),
+				Playback:  Playback{Status: status, PositionMS: value.UserData.PlaybackPositionTicks / 10_000, DurationMS: value.RunTimeTicks / 10_000, LastPlayedAt: lastPlayedAt},
+			}})
+		}
+		pages = append(pages, page)
+		itemCount += len(page)
+		readCount += len(response.Items)
+		if len(response.Items) < pageSize || readCount >= response.TotalRecordCount {
 			break
 		}
 	}
-
-	seriesIDs := make(map[string][]ProviderID)
-	for _, value := range all {
-		if value.Type == "Series" && value.ID != "" {
-			seriesIDs[value.ID] = normalizeProviderIDs(value.ProviderIDs)
+	result := make([]InventoryItem, 0, itemCount)
+	for _, page := range pages {
+		for _, value := range page {
+			// A series can appear after its episodes, including on a later page.
+			value.item.SeriesIDs = seriesIDs[value.seriesID]
+			result = append(result, value.item)
 		}
-	}
-	result := make([]InventoryItem, 0, len(all))
-	for _, value := range all {
-		mediaType := MediaType("")
-		switch value.Type {
-		case "Movie":
-			mediaType = MediaMovie
-		case "Episode":
-			mediaType = MediaEpisode
-		default:
-			continue
-		}
-		lastPlayedAt, _ := time.Parse(time.RFC3339Nano, value.UserData.LastPlayedDate)
-		status := PlaybackUnwatched
-		if value.UserData.Played {
-			status = PlaybackWatched
-		} else if value.UserData.PlaybackPositionTicks > 0 {
-			status = PlaybackInProgress
-		}
-		result = append(result, InventoryItem{
-			RemoteID: value.ID, Type: mediaType, Title: value.Name, Year: value.ProductionYear,
-			SeriesTitle: value.SeriesName, SeasonNumber: value.ParentIndexNumber, EpisodeNumber: value.IndexNumber,
-			DurationMS: value.RunTimeTicks / 10_000, Path: value.Path,
-			DirectIDs: normalizeProviderIDs(value.ProviderIDs), SeriesIDs: seriesIDs[value.SeriesID],
-			Playback: Playback{Status: status, PositionMS: value.UserData.PlaybackPositionTicks / 10_000, DurationMS: value.RunTimeTicks / 10_000, LastPlayedAt: lastPlayedAt},
-		})
 	}
 	return result, nil
 }

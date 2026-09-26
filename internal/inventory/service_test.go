@@ -30,6 +30,95 @@ type concurrentAdapter struct {
 	release chan struct{}
 }
 
+type parallelServersAdapter struct {
+	partialAdapter
+	started chan string
+	release chan struct{}
+}
+
+func (adapter parallelServersAdapter) ReadInventory(ctx context.Context, request providers.InventoryRequest) ([]providers.InventoryItem, error) {
+	adapter.started <- request.Endpoint.BaseURL
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-adapter.release:
+		return adapter.partialAdapter.ReadInventory(ctx, request)
+	}
+}
+
+func TestScanReadsIndependentServersConcurrently(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store, err := storage.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "seigo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	manager, err := secrets.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := parallelServersAdapter{started: make(chan string, 3), release: make(chan struct{}, 1)}
+	defer close(adapter.release)
+	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
+	connectionService := connections.NewService(store, registry, manager)
+	peopleService := people.NewService(store)
+	service := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
+	person, err := peopleService.Create(ctx, "Alex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"first", "second", "third"} {
+		connection, err := connectionService.Create(ctx, connections.CreateInput{
+			Kind: providers.Jellyfin, Name: name, BaseURL: "http://" + name + ".test", Token: "token",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := peopleService.MapAccount(ctx, person.ID, connection.Accounts[0].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { _, err := service.Scan(ctx); done <- err }()
+	started := make(map[string]bool)
+	for range 2 {
+		select {
+		case server := <-adapter.started:
+			started[server] = true
+		case <-time.After(time.Second):
+			t.Fatal("independent server was blocked by another server's read")
+		}
+	}
+	if len(started) != 2 {
+		t.Fatal("both servers must start independently")
+	}
+	select {
+	case <-adapter.started:
+		t.Fatal("third server started before a server slot was released")
+	case <-time.After(25 * time.Millisecond):
+	}
+	adapter.release <- struct{}{}
+	select {
+	case server := <-adapter.started:
+		if started[server] {
+			t.Fatal("server was scanned twice")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("third server did not start after a slot was released")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled scan error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled scan did not release its workers")
+	}
+}
+
 type playbackAdapter struct {
 	partialAdapter
 	playback providers.Playback

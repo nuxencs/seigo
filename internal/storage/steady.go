@@ -324,24 +324,28 @@ func (store *Store) observationSelect() sq.SelectBuilder {
 	).From("playback_observations")
 }
 
-func (store *Store) observationInsert(observation syncdomain.Observation) sq.InsertBuilder {
-	if observation.ActionAt.IsZero() {
-		observation.ActionAt = observation.ObservedAt
-	}
-	if observation.TimeQuality == "" {
-		observation.TimeQuality = "observed"
-	}
-	return store.builder.Insert("playback_observations").Columns(
+func (store *Store) observationInsert(observations ...syncdomain.Observation) sq.InsertBuilder {
+	builder := store.builder.Insert("playback_observations").Columns(
 		"id", "person_id", "canonical_id", "account_item_id", "remote_account_id", "provider_kind",
 		"event_kind", "playback_status", "position_ms", "duration_ms", "last_played_at_unix",
 		"observed_at_unix", "recorded_at_unix_nano", "action_at_unix", "time_quality", "explicit_action", "provenance", "fingerprint",
-	).Values(
-		observation.ID, observation.PersonID, observation.CanonicalID, nullableString(observation.AccountItemID),
-		observation.RemoteAccountID, observation.ProviderKind, observation.EventKind, observation.Playback.Status,
-		observation.Playback.PositionMS, observation.Playback.DurationMS, nullableTimeUnix(observation.Playback.LastPlayedAt),
-		observation.ObservedAt.Unix(), observation.ObservedAt.UnixNano(), observation.ActionAt.Unix(), observation.TimeQuality,
-		observation.ExplicitAction, observation.Provenance, observation.Fingerprint,
 	)
+	for _, observation := range observations {
+		if observation.ActionAt.IsZero() {
+			observation.ActionAt = observation.ObservedAt
+		}
+		if observation.TimeQuality == "" {
+			observation.TimeQuality = "observed"
+		}
+		builder = builder.Values(
+			observation.ID, observation.PersonID, observation.CanonicalID, nullableString(observation.AccountItemID),
+			observation.RemoteAccountID, observation.ProviderKind, observation.EventKind, observation.Playback.Status,
+			observation.Playback.PositionMS, observation.Playback.DurationMS, nullableTimeUnix(observation.Playback.LastPlayedAt),
+			observation.ObservedAt.Unix(), observation.ObservedAt.UnixNano(), observation.ActionAt.Unix(), observation.TimeQuality,
+			observation.ExplicitAction, observation.Provenance, observation.Fingerprint,
+		)
+	}
+	return builder
 }
 
 func scanObservation(row scanner) (syncdomain.Observation, error) {

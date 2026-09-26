@@ -83,6 +83,10 @@ func TestGlobalMatchingUsesEachServerItemOnceAcrossPeople(t *testing.T) {
 		t.Fatalf("ListServerItems() = %#v, %v", serverItems, err)
 	}
 	result := inventory.Match(serverItems, nil, true)
+	beforeMatching, err := store.InventorySummary(ctx, "")
+	if err != nil || beforeMatching.Items != 0 || beforeMatching.Copies != 0 || !beforeMatching.LastScanAt.Equal(now) {
+		t.Fatalf("summary before matching = %+v, %v", beforeMatching, err)
+	}
 	if len(result.Decisions) != 2 || result.Decisions[0].CanonicalID != result.Decisions[1].CanonicalID {
 		t.Fatalf("Match() decisions = %#v", result.Decisions)
 	}
@@ -96,6 +100,19 @@ func TestGlobalMatchingUsesEachServerItemOnceAcrossPeople(t *testing.T) {
 	if page.Summary.Items != 1 || page.Summary.Copies != 2 || len(page.Groups) != 1 || len(page.Groups[0].Copies) != 2 {
 		t.Fatalf("global inventory page = %#v", page)
 	}
+	for _, mediaType := range []providers.MediaType{"", providers.MediaMovie, providers.MediaEpisode} {
+		summary, err := store.InventorySummary(ctx, mediaType)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if mediaType == providers.MediaEpisode {
+			want = 0
+		}
+		if summary.Items != want || summary.Copies != 2*want || summary.Matched != want || summary.MatchedCopies != 2*want || !summary.LastScanAt.Equal(now) {
+			t.Fatalf("summary for %q = %+v", mediaType, summary)
+		}
+	}
 	accountItems, err := store.ListAccountItems(ctx)
 	if err != nil || len(accountItems) != 4 {
 		t.Fatalf("ListAccountItems() = %#v, %v", accountItems, err)
@@ -103,6 +120,24 @@ func TestGlobalMatchingUsesEachServerItemOnceAcrossPeople(t *testing.T) {
 	for _, item := range accountItems {
 		if item.CanonicalID != page.Groups[0].CanonicalID {
 			t.Fatalf("account item canonical ID = %q, want %q", item.CanonicalID, page.Groups[0].CanonicalID)
+		}
+	}
+	for _, personID := range []string{"person-1", "person-2", "missing"} {
+		view, err := store.PlaybackInventory(t.Context(), personID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 2
+		if personID == "missing" {
+			want = 0
+		}
+		if len(view.Items) != want {
+			t.Fatalf("person playback count = %d, want %d", len(view.Items), want)
+		}
+		for _, item := range view.Items {
+			if item.PersonID != personID || item.CanonicalID != page.Groups[0].CanonicalID {
+				t.Fatal("person playback returned another person's state or lost the match")
+			}
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
@@ -41,26 +42,35 @@ func (store *Store) SaveSyncPreview(ctx context.Context, personID, baselineAccou
 	if _, err := tx.ExecContext(ctx, planQuery, planArgs...); err != nil {
 		return fmt.Errorf("insert sync plan: %w", err)
 	}
-	for _, mutation := range plan.Mutations {
-		query, args, err := store.builder.Insert("sync_mutations").Columns(
+	// Keep batches below SQLite's conservative 999-parameter limit.
+	for batch := range slices.Chunk(plan.Mutations, 50) {
+		builder := store.builder.Insert("sync_mutations").Columns(
 			"id", "plan_id", "idempotency_key", "canonical_id", "destination_account_item_id",
 			"from_status", "from_position_ms", "to_status", "to_position_ms", "to_duration_ms",
 			"to_last_played_at_unix", "state", "error_message",
-		).Values(
-			mutation.ID, plan.ID, mutation.IdempotencyKey, mutation.CanonicalID, mutation.Destination.ID,
-			mutation.From.Status, mutation.From.PositionMS, mutation.To.Status, mutation.To.PositionMS,
-			mutation.To.DurationMS, nullableTimeUnix(mutation.To.LastPlayedAt), mutation.State, "",
-		).ToSql()
+		)
+		for _, mutation := range batch {
+			builder = builder.Values(
+				mutation.ID, plan.ID, mutation.IdempotencyKey, mutation.CanonicalID, mutation.Destination.ID,
+				mutation.From.Status, mutation.From.PositionMS, mutation.To.Status, mutation.To.PositionMS,
+				mutation.To.DurationMS, nullableTimeUnix(mutation.To.LastPlayedAt), mutation.State, "",
+			)
+		}
+		query, args, err := builder.ToSql()
 		if err != nil {
-			return fmt.Errorf("build sync mutation insert: %w", err)
+			return fmt.Errorf("build sync mutation batch: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return fmt.Errorf("insert sync mutation: %w", err)
+			return fmt.Errorf("insert sync mutation batch: %w", err)
 		}
 	}
-	for _, observation := range observations {
-		if err := store.insertObservation(ctx, tx, observation); err != nil {
-			return err
+	for batch := range slices.Chunk(observations, 50) {
+		query, args, err := store.observationInsert(batch...).Suffix("ON CONFLICT (fingerprint) DO NOTHING").ToSql()
+		if err != nil {
+			return fmt.Errorf("build observation batch: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("insert observation batch: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
