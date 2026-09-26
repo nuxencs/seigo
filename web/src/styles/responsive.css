@@ -22,9 +22,6 @@
     .server-row dl { @apply col-[2/-1]; }
     .server-row__actions { @apply col-start-3 row-start-1; }
     .review-row { @apply grid-cols-[78px_minmax(0,1fr)_auto]; }
-    .account-suggestion { @apply grid-cols-[minmax(170px,0.7fr)_minmax(220px,1fr)]; }
-    .suggestion-name { @apply col-span-1; }
-    .account-suggestion__actions { @apply col-span-2 justify-start; }
     .source-cell { @apply col-start-2; }
     .review-row .button { @apply col-start-3 row-start-1; }
   }
@@ -94,9 +91,6 @@
     .server-row__actions, .confirm-actions { @apply flex-wrap; }
     .pagination-bar { @apply flex-col items-start; }
     .pagination-controls { @apply w-full; }
-    .account-suggestion { @apply grid-cols-1 items-stretch; }
-    .suggestion-name { @apply col-span-1 grid-cols-1; }
-    .account-suggestion__actions { @apply col-span-1 justify-start flex-wrap; }
     .review-row { @apply grid-cols-1; }
     .review-row > *, .source-cell, .review-row .button { @apply col-start-1 row-auto; }
     .pagination-controls { @apply w-full flex-nowrap gap-1; }
@@ -112,8 +106,11 @@
     .detail-grid__wide, .detail-comparison .detail-grid__wide { @apply col-span-1; }
     .server-manage-form { @apply grid-cols-1; }
     .server-manage-form > label:nth-of-type(2), .server-manage-form__storage, .server-manage-form__credential { @apply col-start-1; }
-    .account-manage-list li { grid-template-columns: minmax(0, 1fr) 152px; }
-    .account-manage-list li > :last-child { grid-column: 1 / -1; }
+    .server-accounts__default { align-items: flex-start; flex-direction: column; gap: 0.6rem; }
+    .server-sync-direction { width: 100%; }
+    .server-accounts__counts { margin-left: 0; }
+    .account-manage-list li, .account-manage-list--with-pins li { grid-template-columns: minmax(0, 1fr) 152px; }
+    .account-manage-list .pin-ready, .account-manage-list .pin-form { grid-column: 1 / -1; }
     .pin-form input { @apply min-w-0 flex-1; }
     .webhook-manage { @apply flex-col items-stretch; }
     .webhook-manage__actions { @apply flex-wrap; }

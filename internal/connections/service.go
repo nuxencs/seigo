@@ -45,6 +45,7 @@ type Connection struct {
 	ServerVersion  string                 `json:"server_version"`
 	Status         string                 `json:"status"`
 	StorageGroup   string                 `json:"storage_group"`
+	SyncDirection  SyncDirection          `json:"sync_direction"`
 	LastCheckedAt  time.Time              `json:"last_checked_at"`
 	CreatedAt      time.Time              `json:"created_at"`
 	UpdatedAt      time.Time              `json:"updated_at"`
@@ -55,18 +56,19 @@ type Connection struct {
 }
 
 type RemoteAccount struct {
-	ID              string                    `json:"id"`
-	ConnectionID    string                    `json:"connection_id"`
-	ConnectionName  string                    `json:"connection_name,omitempty"`
-	ProviderKind    providers.Kind            `json:"provider_kind,omitempty"`
-	RemoteID        string                    `json:"remote_id"`
-	Name            string                    `json:"name"`
-	IsAdministrator bool                      `json:"is_administrator"`
-	IsDisabled      bool                      `json:"is_disabled"`
-	CredentialState providers.CredentialState `json:"credential_state"`
-	SyncDirection   SyncDirection             `json:"sync_direction"`
-	EncryptedToken  []byte                    `json:"-"`
-	LastSeenAt      time.Time                 `json:"last_seen_at"`
+	ID                    string                    `json:"id"`
+	ConnectionID          string                    `json:"connection_id"`
+	ConnectionName        string                    `json:"connection_name,omitempty"`
+	ProviderKind          providers.Kind            `json:"provider_kind,omitempty"`
+	RemoteID              string                    `json:"remote_id"`
+	Name                  string                    `json:"name"`
+	IsAdministrator       bool                      `json:"is_administrator"`
+	IsDisabled            bool                      `json:"is_disabled"`
+	CredentialState       providers.CredentialState `json:"credential_state"`
+	SyncDirection         SyncDirection             `json:"sync_direction"`
+	SyncDirectionOverride *SyncDirection            `json:"sync_direction_override"`
+	EncryptedToken        []byte                    `json:"-"`
+	LastSeenAt            time.Time                 `json:"last_seen_at"`
 }
 
 type Library struct {
@@ -101,7 +103,8 @@ type Repository interface {
 	DeleteConnection(context.Context, string) error
 	RemoteAccount(context.Context, string) (RemoteAccount, error)
 	UpdateRemoteAccountCredential(context.Context, string, providers.CredentialState, []byte) error
-	UpdateRemoteAccountSyncDirection(context.Context, string, SyncDirection) error
+	UpdateRemoteAccountSyncDirection(context.Context, string, *SyncDirection) error
+	UpdateConnectionSyncDirection(context.Context, string, SyncDirection) error
 	UpdateLibraryEnabled(context.Context, string, string, bool) error
 }
 
@@ -222,8 +225,9 @@ func (service *Service) Delete(ctx context.Context, connectionID string) error {
 	return service.repository.DeleteConnection(ctx, connectionID)
 }
 
-func (service *Service) SetAccountSyncDirection(ctx context.Context, accountID string, direction SyncDirection) (RemoteAccount, error) {
-	if !direction.Valid() {
+// SetAccountSyncDirection clears the override when direction is nil.
+func (service *Service) SetAccountSyncDirection(ctx context.Context, accountID string, direction *SyncDirection) (RemoteAccount, error) {
+	if direction != nil && !direction.Valid() {
 		return RemoteAccount{}, ErrSyncDirectionInvalid
 	}
 	// Complete existing provider writes before confirming a sync direction change.
@@ -233,6 +237,23 @@ func (service *Service) SetAccountSyncDirection(ctx context.Context, accountID s
 		return RemoteAccount{}, err
 	}
 	return service.repository.RemoteAccount(ctx, accountID)
+}
+
+func (service *Service) SetConnectionSyncDirection(ctx context.Context, connectionID string, direction SyncDirection) (Connection, error) {
+	if !direction.Valid() {
+		return Connection{}, ErrSyncDirectionInvalid
+	}
+	service.directionMu.Lock()
+	defer service.directionMu.Unlock()
+	if err := service.repository.UpdateConnectionSyncDirection(ctx, connectionID, direction); err != nil {
+		return Connection{}, err
+	}
+	connection, err := service.repository.Connection(ctx, connectionID)
+	if err != nil {
+		return Connection{}, err
+	}
+	connection.Capabilities, _ = providers.CapabilitiesFor(connection.Kind)
+	return connection, nil
 }
 
 // WritePlaybackState checks the current sync direction, including when callers cache credentials.
@@ -422,7 +443,6 @@ func (service *Service) buildSnapshot(ctx context.Context, connection Connection
 			IsAdministrator: account.IsAdministrator,
 			IsDisabled:      account.IsDisabled,
 			CredentialState: account.CredentialState,
-			SyncDirection:   SendAndReceive,
 			LastSeenAt:      now,
 		}
 		if account.Token != "" {

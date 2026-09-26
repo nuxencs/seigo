@@ -3,7 +3,7 @@ import { accountLinkGroups } from "../src/lib/account-link-options";
 import type { Person, RemoteAccount } from "../src/lib/api";
 
 function account(id: string, server: string, name = id): RemoteAccount {
-  return { id, connection_id: server, connection_name: server, remote_id: id, name, is_administrator: false, is_disabled: false, credential_state: "connection", sync_direction: "send_receive", last_seen_at: "" };
+  return { id, connection_id: server, connection_name: server, remote_id: id, name, is_administrator: false, is_disabled: false, credential_state: "connection", sync_direction: "send_receive", sync_direction_override: null, last_seen_at: "" };
 }
 
 function person(id: string, accounts: RemoteAccount[] = []): Person {

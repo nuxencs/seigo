@@ -24,12 +24,12 @@ func (store *Store) SaveConnectionSnapshot(ctx context.Context, connection conne
 	query, args, err := store.builder.Insert("connections").
 		Columns(
 			"id", "kind", "name", "base_url", "server_id", "server_name", "server_version", "status",
-			"storage_group", "encrypted_token", "last_checked_at_unix", "created_at_unix", "updated_at_unix",
+			"storage_group", "encrypted_token", "last_checked_at_unix", "created_at_unix", "updated_at_unix", "sync_direction",
 		).
 		Values(
 			connection.ID, connection.Kind, connection.Name, connection.BaseURL, connection.ServerID,
 			connection.ServerName, connection.ServerVersion, connection.Status, connection.StorageGroup, connection.EncryptedToken,
-			connection.LastCheckedAt.Unix(), connection.CreatedAt.Unix(), connection.UpdatedAt.Unix(),
+			connection.LastCheckedAt.Unix(), connection.CreatedAt.Unix(), connection.UpdatedAt.Unix(), cmp.Or(connection.SyncDirection, connections.SendAndReceive),
 		).
 		Suffix(`ON CONFLICT (id) DO UPDATE SET
 			name = excluded.name,
@@ -50,16 +50,16 @@ func (store *Store) SaveConnectionSnapshot(ctx context.Context, connection conne
 		return fmt.Errorf("upsert connection: %w", err)
 	}
 
-	// Discovery updates provider fields but preserves each existing account's local sync direction.
+	// Discovery preserves server defaults and account overrides; new accounts inherit the default.
 	for _, account := range connection.Accounts {
 		query, args, err = store.builder.Insert("remote_accounts").
 			Columns(
 				"id", "connection_id", "remote_id", "name", "is_administrator", "is_disabled",
-				"credential_state", "encrypted_token", "last_seen_at_unix", "sync_direction",
+				"credential_state", "encrypted_token", "last_seen_at_unix", "sync_direction_override",
 			).
 			Values(
 				account.ID, account.ConnectionID, account.RemoteID, account.Name, account.IsAdministrator,
-				account.IsDisabled, account.CredentialState, nullableBytes(account.EncryptedToken), account.LastSeenAt.Unix(), cmp.Or(account.SyncDirection, connections.SendAndReceive),
+				account.IsDisabled, account.CredentialState, nullableBytes(account.EncryptedToken), account.LastSeenAt.Unix(), account.SyncDirectionOverride,
 			).
 			Suffix(`ON CONFLICT (id) DO UPDATE SET
 				name = excluded.name,
@@ -234,11 +234,11 @@ func (store *Store) UpdateLibraryEnabled(ctx context.Context, connectionID, libr
 	return nil
 }
 
-func (store *Store) UpdateRemoteAccountSyncDirection(ctx context.Context, accountID string, direction connections.SyncDirection) error {
-	if !direction.Valid() {
+func (store *Store) UpdateRemoteAccountSyncDirection(ctx context.Context, accountID string, direction *connections.SyncDirection) error {
+	if direction != nil && !direction.Valid() {
 		return connections.ErrSyncDirectionInvalid
 	}
-	query, args, err := store.builder.Update("remote_accounts").Set("sync_direction", direction).Where(sq.Eq{"id": accountID}).ToSql()
+	query, args, err := store.builder.Update("remote_accounts").Set("sync_direction_override", direction).Where(sq.Eq{"id": accountID}).ToSql()
 	if err != nil {
 		return fmt.Errorf("build remote account sync direction update: %w", err)
 	}
@@ -252,10 +252,28 @@ func (store *Store) UpdateRemoteAccountSyncDirection(ctx context.Context, accoun
 	return nil
 }
 
+func (store *Store) UpdateConnectionSyncDirection(ctx context.Context, connectionID string, direction connections.SyncDirection) error {
+	if !direction.Valid() {
+		return connections.ErrSyncDirectionInvalid
+	}
+	query, args, err := store.builder.Update("connections").Set("sync_direction", direction).Where(sq.Eq{"id": connectionID}).ToSql()
+	if err != nil {
+		return fmt.Errorf("build connection sync direction update: %w", err)
+	}
+	result, err := store.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("update connection sync direction: %w", err)
+	}
+	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+		return connections.ErrNotFound
+	}
+	return nil
+}
+
 func (store *Store) connectionSelect() sq.SelectBuilder {
 	return store.builder.Select(
 		"id", "kind", "name", "base_url", "server_id", "server_name", "server_version", "status",
-		"storage_group", "encrypted_token", "last_checked_at_unix", "created_at_unix", "updated_at_unix",
+		"storage_group", "encrypted_token", "last_checked_at_unix", "created_at_unix", "updated_at_unix", "sync_direction",
 	).From("connections")
 }
 
@@ -270,7 +288,7 @@ func scanConnection(row scanner) (connections.Connection, error) {
 	err := row.Scan(
 		&connection.ID, &kind, &connection.Name, &connection.BaseURL, &connection.ServerID,
 		&connection.ServerName, &connection.ServerVersion, &connection.Status, &connection.StorageGroup, &connection.EncryptedToken,
-		&lastCheckedAt, &createdAt, &updatedAt,
+		&lastCheckedAt, &createdAt, &updatedAt, &connection.SyncDirection,
 	)
 	if err != nil {
 		return connections.Connection{}, err
@@ -296,9 +314,11 @@ func (store *Store) attachDiscovery(ctx context.Context, targets []*connections.
 	}
 
 	accountQuery, accountArgs, err := store.builder.Select(
-		"id", "connection_id", "remote_id", "name", "is_administrator", "is_disabled",
-		"credential_state", "encrypted_token", "last_seen_at_unix", "sync_direction",
-	).From("remote_accounts").Where(sq.Eq{"connection_id": ids}).OrderBy("name ASC", "id ASC").ToSql()
+		"remote_accounts.id", "remote_accounts.connection_id", "remote_accounts.remote_id", "remote_accounts.name", "remote_accounts.is_administrator", "remote_accounts.is_disabled",
+		"remote_accounts.credential_state", "remote_accounts.encrypted_token", "remote_accounts.last_seen_at_unix",
+		"COALESCE(remote_accounts.sync_direction_override, connections.sync_direction)", "remote_accounts.sync_direction_override",
+	).From("remote_accounts").Join("connections ON connections.id = remote_accounts.connection_id").
+		Where(sq.Eq{"remote_accounts.connection_id": ids}).OrderBy("remote_accounts.name ASC", "remote_accounts.id ASC").ToSql()
 	if err != nil {
 		return fmt.Errorf("build remote accounts query: %w", err)
 	}
@@ -313,7 +333,7 @@ func (store *Store) attachDiscovery(ctx context.Context, targets []*connections.
 		var lastSeenAt int64
 		if err := accountRows.Scan(
 			&account.ID, &account.ConnectionID, &account.RemoteID, &account.Name, &account.IsAdministrator,
-			&account.IsDisabled, &credentialState, &encryptedToken, &lastSeenAt, &account.SyncDirection,
+			&account.IsDisabled, &credentialState, &encryptedToken, &lastSeenAt, &account.SyncDirection, &account.SyncDirectionOverride,
 		); err != nil {
 			_ = accountRows.Close()
 			return fmt.Errorf("scan remote account: %w", err)

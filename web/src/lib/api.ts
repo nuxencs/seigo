@@ -65,6 +65,7 @@ export type RemoteAccount = {
   is_disabled: boolean;
   credential_state: "connection" | "account" | "requires_pin";
   sync_direction: SyncDirection;
+  sync_direction_override: SyncDirection | null;
   last_seen_at: string;
 };
 
@@ -80,6 +81,7 @@ export type Library = {
 
 export type Connection = {
   id: string;
+  sync_direction: SyncDirection;
   kind: ProviderKind;
   name: string;
   base_url: string;
@@ -467,7 +469,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ pin }),
     }),
-  setAccountSyncDirection: (id: string, direction: SyncDirection) =>
+  setServerSyncDirection: (id: string, direction: SyncDirection) =>
+    request<Connection>(`/api/v1/connections/${encodeURIComponent(id)}/sync-direction`, {
+      method: "PUT",
+      body: JSON.stringify({ sync_direction: direction }),
+    }),
+  setAccountSyncDirection: (id: string, direction: SyncDirection | null) =>
     request<RemoteAccount>(`/api/v1/remote-accounts/${encodeURIComponent(id)}/sync-direction`, {
       method: "PUT",
       body: JSON.stringify({ sync_direction: direction }),

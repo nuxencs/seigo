@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"strconv"
@@ -418,13 +420,23 @@ func (server *Server) listRemoteAccounts(writer http.ResponseWriter, request *ht
 
 func (server *Server) updateRemoteAccountSyncDirection(writer http.ResponseWriter, request *http.Request) {
 	var input struct {
-		SyncDirection connections.SyncDirection `json:"sync_direction"`
+		SyncDirection jsontext.Value `json:"sync_direction"`
 	}
 	if err := readJSON(request, &input); err != nil {
 		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	account, err := server.connections.SetAccountSyncDirection(request.Context(), chi.URLParam(request, "id"), input.SyncDirection)
+	// Require the field so only explicit JSON null clears the override.
+	if len(input.SyncDirection) == 0 {
+		writeProblem(writer, http.StatusBadRequest, "invalid_sync_direction", "sync_direction is required; use null to follow the server default")
+		return
+	}
+	var direction *connections.SyncDirection
+	if err := json.Unmarshal(input.SyncDirection, &direction); err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_sync_direction", err.Error())
+		return
+	}
+	account, err := server.connections.SetAccountSyncDirection(request.Context(), chi.URLParam(request, "id"), direction)
 	if err != nil {
 		switch {
 		case errors.Is(err, connections.ErrSyncDirectionInvalid):
@@ -438,6 +450,30 @@ func (server *Server) updateRemoteAccountSyncDirection(writer http.ResponseWrite
 	}
 	server.actionEvent(request).Str("account_id", account.ID).Str("sync_direction", string(account.SyncDirection)).Msg("remote account sync direction updated")
 	writeJSON(writer, http.StatusOK, account)
+}
+
+func (server *Server) updateConnectionSyncDirection(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		SyncDirection connections.SyncDirection `json:"sync_direction"`
+	}
+	if err := readJSON(request, &input); err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	connection, err := server.connections.SetConnectionSyncDirection(request.Context(), chi.URLParam(request, "id"), input.SyncDirection)
+	if err != nil {
+		switch {
+		case errors.Is(err, connections.ErrSyncDirectionInvalid):
+			writeProblem(writer, http.StatusBadRequest, "invalid_sync_direction", err.Error())
+		case errors.Is(err, connections.ErrNotFound):
+			writeProblem(writer, http.StatusNotFound, "connection_not_found", "The connection does not exist.")
+		default:
+			server.internalError(writer, request, err)
+		}
+		return
+	}
+	server.actionEvent(request).Str("connection_id", connection.ID).Str("sync_direction", string(connection.SyncDirection)).Msg("server sync direction updated")
+	writeJSON(writer, http.StatusOK, connection)
 }
 
 func (server *Server) listPeople(writer http.ResponseWriter, request *http.Request) {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Check, Plus, RotateCcw, UserRoundCheck, UsersRound, X } from "lucide-react";
+import { Plus, UsersRound } from "lucide-react";
 import { lazy, Suspense, useState, type FormEvent } from "react";
 import { ConfirmationDialog } from "../components/ConfirmationDialog";
 import { PeopleTable } from "../components/PeopleTable";
@@ -65,22 +65,9 @@ export function PeoplePage() {
           <form onSubmit={submit}><label><span className="sr-only">Name</span><input maxLength={80} onChange={(event) => setName(event.target.value)} placeholder="Person name" required value={name} /></label><button className="button button--primary" disabled={busy} type="submit"><Plus aria-hidden="true" /> Add</button></form>
         </section>
 
-        {(suggestionsQuery.isPending || suggestions.length > 0) && <section className="panel" aria-labelledby="suggestions-title">
-          <div className="panel-heading"><div><h2 id="suggestions-title">Suggested links</h2><p>Same-name users found on different servers.</p></div><label className="toggle-label"><input checked={showDismissed} onChange={(event) => setShowDismissed(event.target.checked)} type="checkbox" /><span>Show hidden</span></label></div>
-          {suggestionsQuery.isPending ? <LoadingSkeleton count={2} label="Loading account link suggestions" /> : visibleSuggestions.length === 0 ? <div className="empty-row">{showDismissed ? "No account link suggestions found." : "No active suggestions. Turn on Show hidden to review dismissed suggestions."}</div> : <div className="account-suggestions">{visibleSuggestions.map((suggestion) => {
-            const proposedName = suggestedNames[suggestion.fingerprint] ?? suggestion.person_name ?? suggestion.name.trim();
-            return <article className={`account-suggestion${suggestion.dismissed ? " account-suggestion--dismissed" : ""}`} key={suggestion.fingerprint}>
-              <div className="account-suggestion__identity"><span className="provider-icon"><UserRoundCheck aria-hidden="true" /></span><div><strong>{suggestion.person_name || "Create a person"}</strong><small>{suggestion.person_id ? `Link ${suggestion.accounts.filter((account) => accounts.some((available) => available.id === account.id)).length} available users` : "Review the proposed name before approval"}</small></div></div>
-              <div className="suggested-accounts">{suggestion.accounts.map((account) => <span className="suggested-account" key={account.id}><span aria-hidden="true" className={`provider-dot provider-dot--${account.provider_kind}`} /><span><strong>{account.name}</strong><small>{account.connection_name}</small></span></span>)}</div>
-              {!suggestion.person_id && <label className="suggestion-name"><span>Person name</span><input maxLength={80} onChange={(event) => setSuggestedNames((current) => ({ ...current, [suggestion.fingerprint]: event.target.value }))} value={proposedName} /></label>}
-              <div className="account-suggestion__actions">{suggestion.dismissed ? <button className="button button--compact" disabled={busy} onClick={() => dismissSuggestion.mutate({ fingerprint: suggestion.fingerprint, dismissed: false })} type="button"><RotateCcw aria-hidden="true" /> Restore</button> : <><button className="button button--primary button--compact" disabled={busy || (!suggestion.person_id && proposedName.trim() === "")} onClick={() => approveSuggestion.mutate({ fingerprint: suggestion.fingerprint, name: proposedName })} type="button"><Check aria-hidden="true" /> {suggestion.person_id ? "Link users" : "Create and link"}</button><button className="button button--compact" disabled={busy} onClick={() => dismissSuggestion.mutate({ fingerprint: suggestion.fingerprint, dismissed: true })} type="button"><X aria-hidden="true" /> Not the same person</button></>}</div>
-            </article>;
-          })}</div>}
-        </section>}
-
         <section className="panel" aria-labelledby="people-list-title">
-          <div className="panel-heading"><h2 id="people-list-title">People</h2><span>{people.length}</span></div>
-          {peopleQuery.isPending ? <LoadingSkeleton count={2} label="Loading people" /> : people.length === 0 ? (
+          <div className="panel-heading"><div><h2 id="people-list-title">People <span className="people-table__count">{people.length}</span></h2>{suggestionsQuery.isPending && <p role="status">Checking suggested links...</p>}</div>{suggestions.length > 0 && <label className="toggle-label"><input checked={showDismissed} onChange={(event) => setShowDismissed(event.target.checked)} type="checkbox" /><span>Show hidden</span></label>}</div>
+          {peopleQuery.isPending ? <LoadingSkeleton count={2} label="Loading people" /> : people.length === 0 && !visibleSuggestions.some((suggestion) => !suggestion.person_id) ? (
             <div className="empty-panel"><UsersRound aria-hidden="true" /><div><h2>No people added</h2><p>Add a person, then link server users.</p>{accounts.length === 0 && <Link to="/connections">Add a server first</Link>}</div></div>
           ) : (
             <PeopleTable
@@ -90,6 +77,16 @@ export function PeoplePage() {
               onRemove={(personID) => { remove.reset(); setPendingDelete(personID); }}
               onUnlink={(personID, mappingID) => unmap.mutateAsync({ personID, mappingID })}
               people={people}
+              suggestions={{
+                items: suggestions,
+                showDismissed,
+                names: suggestedNames,
+                approvingID: approveSuggestion.isPending ? approveSuggestion.variables?.fingerprint : undefined,
+                dismissingID: dismissSuggestion.isPending ? dismissSuggestion.variables?.fingerprint : undefined,
+                onNameChange: (fingerprint, value) => setSuggestedNames((current) => ({ ...current, [fingerprint]: value })),
+                onApprove: (fingerprint, proposedName) => approveSuggestion.mutate({ fingerprint, name: proposedName }),
+                onDismiss: (fingerprint, dismissed) => dismissSuggestion.mutate({ fingerprint, dismissed }),
+              }}
               unlinkingID={unmap.isPending ? unmap.variables?.mappingID : undefined}
             />
           )}

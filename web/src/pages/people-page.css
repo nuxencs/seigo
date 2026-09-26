@@ -16,6 +16,22 @@
   .people-table__label { min-width: 0; padding-block: 4px; font-size: 0.74rem; overflow-wrap: anywhere; }
   .people-table__label > span { color: var(--color-ink-muted); }
   .people-table__label strong { font-weight: 550; }
+  .people-table__account--proposed { border-style: dashed; background: transparent; }
+  .people-table__account-marker { display: grid; place-items: center; flex-shrink: 0; width: 32px; min-height: 30px; color: var(--color-ink-muted); }
+  .people-table__account-marker svg { width: 14px; height: 14px; }
+  .people-table__count { margin-left: 5px; color: var(--color-ink-muted); font-size: 0.78rem; font-weight: 400; }
+  .people-table__suggestion { display: grid; gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--color-line); }
+  .people-table__suggestion-label { color: var(--color-ink-muted); font-size: 0.7rem; }
+  .people-table__suggestion-content { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .people-table__suggestion-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .people-table__suggestion-actions .button { font-size: 0.72rem; }
+  .people-table__proposal-content { display: grid; gap: 8px; }
+  .people-table__proposed-person { background: var(--color-surface-muted); }
+  .people-table__proposed-name { display: grid; gap: 5px; min-width: 0; }
+  .people-table__proposed-name > span { color: var(--color-ink-muted); font-size: 0.7rem; font-weight: 400; }
+  .people-table__proposed-name input { width: 100%; min-width: 0; min-height: 32px; padding: 5px 7px; font-size: 0.8rem; }
+  .people-table__proposed-name input[aria-invalid="true"] { border-color: var(--color-problem); }
+  .people-table__name-error { margin: 5px 0 0; color: var(--color-problem-ink); font-size: 0.7rem; font-weight: 400; }
   .people-table__direction { display: inline-flex; align-items: center; color: var(--color-ink-muted); }
   .people-table__direction svg { width: 13px; height: 13px; }
   .people-table__pin { color: var(--color-attention-ink); font-size: 0.68rem; }
@@ -70,5 +86,8 @@
     .people-table tbody td:nth-child(3) { grid-column: 2; grid-row: 1; }
     .people-table tbody td:last-child { grid-column: 3; grid-row: 1; }
     .people-table tbody td[colspan] { grid-column: 1 / -1; }
+    .people-table tbody tr.people-table__proposed-person { grid-template-columns: minmax(0, 1fr) auto; }
+    .people-table tbody tr.people-table__proposed-person td:last-child { display: none; }
+    .people-table__proposed-name input { max-width: 200px; }
   }
 }

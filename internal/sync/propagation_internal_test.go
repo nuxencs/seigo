@@ -63,8 +63,12 @@ func (connectionRepository) UpdateRemoteAccountCredential(context.Context, strin
 	return errors.New("unexpected UpdateRemoteAccountCredential call")
 }
 
-func (connectionRepository) UpdateRemoteAccountSyncDirection(context.Context, string, connections.SyncDirection) error {
+func (connectionRepository) UpdateRemoteAccountSyncDirection(context.Context, string, *connections.SyncDirection) error {
 	return errors.New("unexpected UpdateRemoteAccountSyncDirection call")
+}
+
+func (connectionRepository) UpdateConnectionSyncDirection(context.Context, string, connections.SyncDirection) error {
+	return errors.New("unexpected UpdateConnectionSyncDirection call")
 }
 
 func (connectionRepository) UpdateLibraryEnabled(context.Context, string, string, bool) error {

@@ -203,22 +203,10 @@
   .server-row dt { @apply text-[0.66rem] text-ink-muted uppercase; }
   .server-row dd { @apply m-0 tabular-nums; }
   .server-row__actions, .row-actions, .confirm-actions { @apply flex items-center gap-[0.4rem]; }
-  .account-suggestions { @apply grid; }
-  .account-suggestion { @apply grid grid-cols-[minmax(170px,0.7fr)_minmax(190px,1fr)_minmax(260px,auto)] items-center gap-x-4 gap-y-3 px-[0.9rem] py-3; }
-  .account-suggestion + .account-suggestion { @apply border-t border-line; }
-  .account-suggestion--dismissed { @apply bg-surface-muted opacity-75; }
-  .account-suggestion__identity { @apply flex items-center gap-[0.6rem]; }
-  .account-suggestion__identity strong, .account-suggestion__identity small { @apply block; }
-  .suggested-accounts { @apply flex flex-wrap gap-[0.4rem]; }
-  .suggested-account { @apply flex items-center gap-[0.45rem] rounded-control border border-line bg-surface-muted px-[0.55rem] py-[0.35rem] text-ink; }
-  .suggested-account strong, .suggested-account small { @apply block; }
   .provider-dot { @apply size-2 shrink-0 rounded-full; }
   .provider-dot--plex { @apply bg-[#d89b17]; }
   .provider-dot--jellyfin { @apply bg-[#7654b9]; }
   .provider-dot--emby { @apply bg-[#38a058]; }
-  .suggestion-name { @apply col-span-2 grid min-w-0 grid-cols-[auto_minmax(180px,1fr)] items-center gap-3; }
-  .account-suggestion__actions { @apply flex items-center justify-end gap-[0.4rem]; }
-  .account-suggestion__actions .button { @apply whitespace-nowrap; }
   .toggle-label { @apply flex cursor-pointer items-center gap-[0.45rem] font-normal text-ink-muted; }
   .toggle-label input { @apply size-4 min-h-4; }
 
@@ -305,7 +293,22 @@
   .detail-source-list .detail-section { @apply rounded-control border border-line bg-surface-muted p-3; }
   .detail-list { @apply m-0 list-none divide-y divide-line p-0; }
   .detail-list li { @apply flex min-h-11 items-center justify-between gap-4 py-2; }
-  .account-manage-list li { display: grid; grid-template-columns: minmax(120px, 1fr) 152px minmax(220px, 1fr); }
+  .server-accounts__default { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  .server-accounts__default p { margin: 0.3rem 0 0; color: var(--color-ink-muted); font-size: 0.78rem; }
+  .server-sync-direction { flex-shrink: 0; width: 164px; }
+  .server-sync-direction > span:first-child { font-size: 0.72rem; }
+  .server-accounts__details { margin-top: 0.9rem; border-top: 1px solid var(--color-line); }
+  .server-accounts__details summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; padding-block: 0.75rem 0; cursor: pointer; list-style: none; font-size: 0.78rem; }
+  .server-accounts__details summary::-webkit-details-marker { display: none; }
+  .server-accounts__details summary > svg { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform 160ms var(--ease-out-seigo); }
+  .server-accounts__details[open] summary > svg { transform: rotate(0); }
+  .server-accounts__details[open] summary { padding-bottom: 0.6rem; }
+  .server-accounts__counts { margin-left: auto; color: var(--color-ink-muted); font-size: 0.72rem; }
+  .server-accounts__pins { color: var(--color-attention-ink); font-size: 0.72rem; }
+  .account-sync-direction--override select { border-color: var(--color-action); color: var(--color-action-dark); }
+  .account-manage-list li { display: grid; grid-template-columns: minmax(100px, 1fr) 152px; }
+  .account-manage-list--with-pins li { grid-template-columns: minmax(100px, 1fr) 152px minmax(180px, 1fr); }
+  @media (prefers-reduced-motion: reduce) { .server-accounts__details summary > svg { transition: none; } }
   .account-manage-list li > :first-child { min-width: 0; overflow-wrap: anywhere; }
   .account-manage-list li > :last-child { justify-self: end; }
   .account-manage-list .pin-form { flex-wrap: wrap; justify-content: end; }

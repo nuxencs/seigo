@@ -31,8 +31,14 @@ A sync direction that supplies playback state but receives no sync writes. Sever
 _Avoid_: Read only, authoritative source
 
 **Send and receive**:
-A sync direction that supplies and receives playback state. This is the default for remote accounts.
+A sync direction that supplies and receives playback state. This is the initial server default.
 _Avoid_: Read and write
+
+**Server default**:
+The sync direction used by a server's existing and new remote accounts unless an account has an override.
+
+**Account override**:
+An explicit sync direction for one remote account that remains in effect when its server default changes. Removing the override makes the account follow the server default again.
 
 **Match decision**:
 A global decision that two server items represent the same media. It is independent of account visibility and playback state.

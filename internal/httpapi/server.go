@@ -84,6 +84,7 @@ func NewServer(dependencies Dependencies, logger zerolog.Logger, cookieSecure bo
 		protected.Get("/api/v1/connections", server.listConnections)
 		protected.Post("/api/v1/connections", server.createConnection)
 		protected.Put("/api/v1/connections/{id}", server.updateConnection)
+		protected.Put("/api/v1/connections/{id}/sync-direction", server.updateConnectionSyncDirection)
 		protected.Put("/api/v1/connections/{id}/libraries/{libraryID}", server.updateLibrary)
 		protected.Post("/api/v1/connections/{id}/refresh", server.refreshConnection)
 		protected.Delete("/api/v1/connections/{id}", server.deleteConnection)

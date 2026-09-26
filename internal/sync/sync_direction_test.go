@@ -74,15 +74,15 @@ func newAccountDirectionFixture(t *testing.T) accountDirectionFixture {
 	return fixture
 }
 
-func TestSendOnlyAccountCanSupplyInitialAndAutomaticPlayback(t *testing.T) {
+func TestSendOnlyServerCanSupplyInitialAndAutomaticPlayback(t *testing.T) {
 	t.Parallel()
 	fixture := newAccountDirectionFixture(t)
 	ctx := t.Context()
-	if _, err := fixture.connections.SetAccountSyncDirection(ctx, fixture.baseline.Accounts[0].ID, connections.SendOnly); err != nil {
+	if _, err := fixture.connections.SetConnectionSyncDirection(ctx, fixture.baseline.ID, connections.SendOnly); err != nil {
 		t.Fatal(err)
 	}
 	refreshed, err := fixture.connections.Refresh(ctx, fixture.baseline.ID)
-	if err != nil || refreshed.Accounts[0].SyncDirection != connections.SendOnly {
+	if err != nil || refreshed.SyncDirection != connections.SendOnly || refreshed.Accounts[0].SyncDirection != connections.SendOnly || refreshed.Accounts[0].SyncDirectionOverride != nil {
 		t.Fatalf("Refresh() direction = %+v, error %v", refreshed.Accounts, err)
 	}
 	plan, err := fixture.service.Preview(ctx, fixture.person.ID, fixture.baseline.Accounts[0].ID)
@@ -120,7 +120,7 @@ func TestMultipleSendOnlyAccountsRemainSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, accountID := range []string{fixture.baseline.Accounts[0].ID, second.Accounts[0].ID} {
-		if _, err := fixture.connections.SetAccountSyncDirection(ctx, accountID, connections.SendOnly); err != nil {
+		if _, err := fixture.connections.SetAccountSyncDirection(ctx, accountID, new(connections.SendOnly)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -194,51 +194,69 @@ func TestMultipleSendOnlyAccountsRemainSources(t *testing.T) {
 }
 
 func TestSendOnlyDestinationBlocksSavedPlansAndNewPreviews(t *testing.T) {
-	t.Parallel()
-	fixture := newAccountDirectionFixture(t)
-	ctx := t.Context()
-	plan, err := fixture.service.Preview(ctx, fixture.person.ID, fixture.baseline.Accounts[0].ID)
-	if err != nil || plan.MutationCount != 1 {
-		t.Fatalf("Preview() count %d, error %v", plan.MutationCount, err)
-	}
-	if _, err := fixture.connections.SetAccountSyncDirection(ctx, fixture.destination.Accounts[0].ID, connections.SendOnly); err != nil {
-		t.Fatal(err)
-	}
-	applied, err := fixture.service.Apply(ctx, plan.ID)
-	if err != nil || applied.Status != syncdomain.PlanFailed || len(applied.Mutations) != 1 || applied.Mutations[0].State != syncdomain.MutationFailed || !strings.Contains(applied.Mutations[0].ErrorMessage, "send-only") || fixture.adapter.writes.Load() != 0 {
-		t.Fatalf("stale Apply() = %+v, writes %d, error %v", applied, fixture.adapter.writes.Load(), err)
-	}
-	peopleList, err := fixture.store.ListPeople(ctx)
-	if err != nil || peopleList[0].InitializedAt != nil {
-		t.Fatalf("send-only failure initialized Person: %+v, error %v", peopleList, err)
-	}
-	fresh, err := fixture.service.Preview(ctx, fixture.person.ID, fixture.baseline.Accounts[0].ID)
-	if err != nil || fresh.MutationCount != 0 || len(fresh.Mutations) != 0 {
-		t.Fatalf("fresh send-only preview = %+v, error %v", fresh, err)
-	}
-	if _, err := fixture.connections.SetAccountSyncDirection(ctx, fixture.destination.Accounts[0].ID, connections.SendAndReceive); err != nil {
-		t.Fatal(err)
-	}
-	applied, err = fixture.service.Apply(ctx, plan.ID)
-	if err != nil || applied.Status != syncdomain.PlanApplied || fixture.adapter.writes.Load() != 1 {
-		t.Fatalf("retry after receiving enabled = %+v, writes %d, error %v", applied, fixture.adapter.writes.Load(), err)
+	for _, scope := range []string{"account", "server"} {
+		t.Run(scope, func(t *testing.T) {
+			t.Parallel()
+			fixture := newAccountDirectionFixture(t)
+			ctx := t.Context()
+			plan, err := fixture.service.Preview(ctx, fixture.person.ID, fixture.baseline.Accounts[0].ID)
+			if err != nil || plan.MutationCount != 1 {
+				t.Fatalf("Preview() count %d, error %v", plan.MutationCount, err)
+			}
+			if scope == "server" {
+				_, err = fixture.connections.SetConnectionSyncDirection(ctx, fixture.destination.ID, connections.SendOnly)
+			} else {
+				_, err = fixture.connections.SetAccountSyncDirection(ctx, fixture.destination.Accounts[0].ID, new(connections.SendOnly))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			applied, err := fixture.service.Apply(ctx, plan.ID)
+			if err != nil || applied.Status != syncdomain.PlanFailed || len(applied.Mutations) != 1 || applied.Mutations[0].State != syncdomain.MutationFailed || !strings.Contains(applied.Mutations[0].ErrorMessage, "send-only") || fixture.adapter.writes.Load() != 0 {
+				t.Fatalf("stale Apply() = %+v, writes %d, error %v", applied, fixture.adapter.writes.Load(), err)
+			}
+			peopleList, err := fixture.store.ListPeople(ctx)
+			if err != nil || peopleList[0].InitializedAt != nil {
+				t.Fatalf("send-only failure initialized Person: %+v, error %v", peopleList, err)
+			}
+			fresh, err := fixture.service.Preview(ctx, fixture.person.ID, fixture.baseline.Accounts[0].ID)
+			if err != nil || fresh.MutationCount != 0 || len(fresh.Mutations) != 0 {
+				t.Fatalf("fresh send-only preview = %+v, error %v", fresh, err)
+			}
+			if _, err := fixture.connections.SetAccountSyncDirection(ctx, fixture.destination.Accounts[0].ID, new(connections.SendAndReceive)); err != nil {
+				t.Fatal(err)
+			}
+			applied, err = fixture.service.Apply(ctx, plan.ID)
+			if err != nil || applied.Status != syncdomain.PlanApplied || fixture.adapter.writes.Load() != 1 {
+				t.Fatalf("retry after receiving enabled = %+v, writes %d, error %v", applied, fixture.adapter.writes.Load(), err)
+			}
+		})
 	}
 }
 
 func TestPlaybackWriteRechecksSyncDirectionAfterCredentialsWereCached(t *testing.T) {
-	t.Parallel()
-	fixture := newAccountDirectionFixture(t)
-	ctx := t.Context()
-	_, account, endpoint, err := fixture.connections.InventoryAccess(ctx, fixture.destination.Accounts[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.connections.SetAccountSyncDirection(ctx, account.ID, connections.SendOnly); err != nil {
-		t.Fatal(err)
-	}
-	err = fixture.connections.WritePlaybackState(ctx, account.ID, providers.StateWriteRequest{Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: "arrival", Playback: providers.Playback{Status: providers.PlaybackWatched}})
-	if !errors.Is(err, connections.ErrAccountSendOnly) || fixture.adapter.writes.Load() != 0 {
-		t.Fatalf("write with cached credentials = %v, provider writes %d", err, fixture.adapter.writes.Load())
+	for _, scope := range []string{"account", "server"} {
+		t.Run(scope, func(t *testing.T) {
+			t.Parallel()
+			fixture := newAccountDirectionFixture(t)
+			ctx := t.Context()
+			_, account, endpoint, err := fixture.connections.InventoryAccess(ctx, fixture.destination.Accounts[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scope == "server" {
+				_, err = fixture.connections.SetConnectionSyncDirection(ctx, fixture.destination.ID, connections.SendOnly)
+			} else {
+				_, err = fixture.connections.SetAccountSyncDirection(ctx, account.ID, new(connections.SendOnly))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = fixture.connections.WritePlaybackState(ctx, account.ID, providers.StateWriteRequest{Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: "arrival", Playback: providers.Playback{Status: providers.PlaybackWatched}})
+			if !errors.Is(err, connections.ErrAccountSendOnly) || fixture.adapter.writes.Load() != 0 {
+				t.Fatalf("write with cached credentials = %v, provider writes %d", err, fixture.adapter.writes.Load())
+			}
+		})
 	}
 }
 
@@ -265,7 +283,7 @@ func TestConflictResolutionRespectsAccountSyncDirection(t *testing.T) {
 			if err != nil || report.Conflicts != 1 || report.Writes != 0 {
 				t.Fatalf("create conflict = %+v, error %v", report, err)
 			}
-			if _, err := fixture.connections.SetAccountSyncDirection(ctx, fixture.destination.Accounts[0].ID, connections.SendOnly); err != nil {
+			if _, err := fixture.connections.SetAccountSyncDirection(ctx, fixture.destination.Accounts[0].ID, new(connections.SendOnly)); err != nil {
 				t.Fatal(err)
 			}
 			view, err := fixture.service.View(ctx)
@@ -308,48 +326,57 @@ func (adapter *gatedDirectionAdapter) WritePlaybackState(ctx context.Context, re
 }
 
 func TestSendOnlyChangeWaitsForExistingProviderWrites(t *testing.T) {
-	t.Parallel()
-	fixture := newAccountDirectionFixture(t)
-	ctx := t.Context()
-	_, account, endpoint, err := fixture.connections.InventoryAccess(ctx, fixture.destination.Accounts[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter := &gatedDirectionAdapter{syncFixtureAdapter: fixture.adapter, started: make(chan struct{}), release: make(chan struct{}, 1)}
-	t.Cleanup(func() {
-		select {
-		case adapter.release <- struct{}{}:
-		default:
-		}
-	})
-	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
-	service := connections.NewService(fixture.store, registry, nil)
-	request := providers.StateWriteRequest{Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: "arrival", Playback: providers.Playback{Status: providers.PlaybackWatched}}
-	written := make(chan error, 1)
-	go func() { written <- service.WritePlaybackState(ctx, account.ID, request) }()
-	select {
-	case <-adapter.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("provider write did not start")
-	}
-	changed := make(chan error, 1)
-	go func() {
-		_, err := service.SetAccountSyncDirection(ctx, account.ID, connections.SendOnly)
-		changed <- err
-	}()
-	select {
-	case err := <-changed:
-		t.Fatalf("direction change completed before existing write: %v", err)
-	case <-time.After(20 * time.Millisecond):
-	}
-	adapter.release <- struct{}{}
-	if err := <-written; err != nil {
-		t.Fatalf("existing write: %v", err)
-	}
-	if err := <-changed; err != nil {
-		t.Fatalf("direction change: %v", err)
-	}
-	if err := service.WritePlaybackState(ctx, account.ID, request); !errors.Is(err, connections.ErrAccountSendOnly) || fixture.adapter.writes.Load() != 1 {
-		t.Fatalf("write after change = %v, provider writes %d", err, fixture.adapter.writes.Load())
+	for _, scope := range []string{"account", "server"} {
+		t.Run(scope, func(t *testing.T) {
+			t.Parallel()
+			fixture := newAccountDirectionFixture(t)
+			ctx := t.Context()
+			_, account, endpoint, err := fixture.connections.InventoryAccess(ctx, fixture.destination.Accounts[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			adapter := &gatedDirectionAdapter{syncFixtureAdapter: fixture.adapter, started: make(chan struct{}), release: make(chan struct{}, 1)}
+			t.Cleanup(func() {
+				select {
+				case adapter.release <- struct{}{}:
+				default:
+				}
+			})
+			registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
+			service := connections.NewService(fixture.store, registry, nil)
+			request := providers.StateWriteRequest{Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: "arrival", Playback: providers.Playback{Status: providers.PlaybackWatched}}
+			written := make(chan error, 1)
+			go func() { written <- service.WritePlaybackState(ctx, account.ID, request) }()
+			select {
+			case <-adapter.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("provider write did not start")
+			}
+			changed := make(chan error, 1)
+			go func() {
+				var err error
+				if scope == "server" {
+					_, err = service.SetConnectionSyncDirection(ctx, fixture.destination.ID, connections.SendOnly)
+				} else {
+					_, err = service.SetAccountSyncDirection(ctx, account.ID, new(connections.SendOnly))
+				}
+				changed <- err
+			}()
+			select {
+			case err := <-changed:
+				t.Fatalf("direction change completed before existing write: %v", err)
+			case <-time.After(20 * time.Millisecond):
+			}
+			adapter.release <- struct{}{}
+			if err := <-written; err != nil {
+				t.Fatalf("existing write: %v", err)
+			}
+			if err := <-changed; err != nil {
+				t.Fatalf("direction change: %v", err)
+			}
+			if err := service.WritePlaybackState(ctx, account.ID, request); !errors.Is(err, connections.ErrAccountSendOnly) || fixture.adapter.writes.Load() != 1 {
+				t.Fatalf("write after change = %v, provider writes %d", err, fixture.adapter.writes.Load())
+			}
+		})
 	}
 }

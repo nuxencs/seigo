@@ -20,7 +20,11 @@ Plex Home users can require a four-digit PIN. Enter or change the PIN beside tha
 
 Create one Person for each human whose state must synchronize. In that Person's table row, select **Link account**. Search by account or server name, then select an account from the server group. Each linked account appears in a compact label. Its unlink control removes only the local link. A remote account can belong to only one Person, and a Person can have only one account from each server.
 
-Set each account's sync direction in the server management dialog. **Send only** supplies watch state but never receives sync writes. **Send and receive** supplies and receives watch state. All accounts start as **Send and receive**, and the setting remains after a server refresh. The People table marks send-only accounts with an outward arrow.
+Suggested links appear in the same table. Review the proposed accounts in an existing Person's row and select **Link accounts**, or edit a proposed Person's name and select **Create and link**. Suggestions remain unlinked until approved. **Not the same person** hides a suggestion. Use **Show hidden** and **Restore** to bring it back.
+
+Set **Server default** under **Sync direction** in the server management dialog. **Send only** supplies watch state but never receives sync writes. **Send and receive** supplies and receives watch state. Servers start as **Send and receive**. Existing and new accounts follow that default unless you set an override.
+
+Expand **Accounts and overrides** to change one account or manage a Plex Home PIN. Select **Send only** or **Send and receive** to set an override. Select **Server default** to remove it. Changing the server default updates all accounts that follow it and preserves explicit overrides. These settings remain after a server refresh. The People table marks accounts whose effective direction is send-only with an outward arrow.
 
 A Person can have several **Send only** accounts. All linked accounts can supply playback changes, and only **Send and receive** accounts receive writes. Sync direction does not give an account priority over other sources. If you change a destination to **Send only** after creating a preview, create a new preview. An older plan cannot write to that account and reports its blocked changes as failed.
 
