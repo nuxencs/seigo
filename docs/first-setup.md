@@ -26,7 +26,7 @@ Suggested accounts appear in dashed pills beside existing links. Select the chec
 
 Change the server default under **Sync direction** in the server management dialog. Existing and new accounts follow that default unless you set an override.
 
-Expand **Accounts and overrides** to change one account or manage a Plex Home PIN. Select **Send only** or **Send and receive** to set an override. Select **Server default** to remove it. Changing the server default updates all accounts that follow it and preserves explicit overrides. These settings remain after a server refresh. The People table shows an up-right arrow for **Send only** and opposing up-right and down-left arrows for **Send and receive**. Hover over an icon to read its direction.
+Expand **Accounts and overrides** to change one account or manage a Plex Home PIN. Select **Send only** or **Send and receive** to set an override. Select **Server default** to remove it. Changing the server default updates all accounts that follow it and preserves explicit overrides. These settings remain after a server refresh. The People table shows an up arrow for **Send only** and paired up/down arrows for **Send and receive**. Hover over an icon to read its direction.
 
 A Person can have several **Send only** accounts. All linked accounts can supply playback changes, and only **Send and receive** accounts receive writes. Sync direction does not give an account priority over other sources. If you change a destination to **Send only** after creating a preview, create a new preview. An older plan cannot write to that account and reports its blocked changes as failed.
 

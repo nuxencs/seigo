@@ -1,5 +1,4 @@
 @layer components {
   .sync-direction-icon { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--color-ink-muted); }
   .sync-direction-icon svg { width: 13px; height: 13px; }
-  .sync-direction-icon__both { transform: rotate(45deg); }
 }
