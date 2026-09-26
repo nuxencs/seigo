@@ -34,10 +34,15 @@ archives:
     files:
       - LICENSE
       - README.md
+      - SECURITY.md
+      - CONTEXT.md
       - docs/**
 
 checksum:
   name_template: checksums.txt
+
+release:
+  prerelease: auto
 
 changelog:
   sort: asc

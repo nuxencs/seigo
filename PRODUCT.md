@@ -53,7 +53,7 @@ The product, binary, repository, container, and default-path name is lowercase `
 
 ## Evidence on Hand
 
-- The approved product and engineering intent is in `INTENT.md`.
+- The approved product and engineering intent is in [docs/design/intent.md](docs/design/intent.md).
 - Competitive research is in `../watchstate-sync-landscape.md`.
 - Playback semantics research is in `../watchstate-history-semantics.md`.
 - Matching research is in `../watchstate-matching-order.md`.

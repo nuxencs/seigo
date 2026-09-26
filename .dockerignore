@@ -7,7 +7,9 @@
 *.db
 *.db-shm
 *.db-wal
+*.key
 coverage.out
+dist
 node_modules
 web/node_modules
 internal/webui/dist
