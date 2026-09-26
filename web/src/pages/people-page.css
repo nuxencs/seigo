@@ -16,12 +16,12 @@
   .people-table__label { min-width: 0; padding-block: 4px; font-size: 0.74rem; overflow-wrap: anywhere; }
   .people-table__label > span { color: var(--color-ink-muted); }
   .people-table__label strong { font-weight: 550; }
-  .people-table__account--proposed { border-style: dashed; border-color: var(--color-action); background: transparent; }
+  .people-table__account--proposed { column-gap: 0; border-style: dashed; border-color: var(--color-action); background: transparent; }
   .people-table__account--hidden { border-color: var(--color-line-strong); }
   .people-table__account > .people-table__accept { color: var(--color-action-dark); }
   .people-table__account > .people-table__accept:hover { background: var(--color-action-soft); color: var(--color-action-dark); }
   .people-table__account > .people-table__dismiss { border-radius: 0; }
-  .people-table__suggested-accounts { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 14px; min-width: 0; }
+  .people-table__suggested-accounts { margin-left: 7px; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 14px; min-width: 0; }
   .people-table__suggested-account { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
   .people-table__count { margin-left: 5px; color: var(--color-ink-muted); font-size: 0.78rem; font-weight: 400; }
   .people-table__proposed-person { background: var(--color-surface-muted); }
