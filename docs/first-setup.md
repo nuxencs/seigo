@@ -20,7 +20,7 @@ Plex Home users can require a four-digit PIN. Enter or change the PIN beside tha
 
 Create one Person for each human whose state must synchronize. In that Person's table row, select **Link account**. Search by account or server name, then select an account from the server group. Each linked account appears in a compact label. Its unlink control removes only the local link. A remote account can belong to only one Person, and a Person can have only one account from each server.
 
-Suggested links appear in the same table. Review the proposed accounts in an existing Person's row and select **Link accounts**, or edit a proposed Person's name and select **Create and link**. Suggestions remain unlinked until approved. **Not the same person** hides a suggestion. Use **Show hidden** and **Restore** to bring it back.
+Suggested accounts appear in dashed pills beside existing links. Select the check mark inside a pill to accept its suggested accounts. For a proposed new Person, first review or edit the name. The check mark creates that Person and links the accounts in the pill. The × control hides the suggestion. Use **Show hidden** and the restore icon to bring it back. Suggestions remain unlinked until approved.
 
 Set **Server default** under **Sync direction** in the server management dialog. **Send only** supplies watch state but never receives sync writes. **Send and receive** supplies and receives watch state. Servers start as **Send and receive**. Existing and new accounts follow that default unless you set an override.
 

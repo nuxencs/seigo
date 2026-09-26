@@ -16,16 +16,15 @@
   .people-table__label { min-width: 0; padding-block: 4px; font-size: 0.74rem; overflow-wrap: anywhere; }
   .people-table__label > span { color: var(--color-ink-muted); }
   .people-table__label strong { font-weight: 550; }
-  .people-table__account--proposed { border-style: dashed; background: transparent; }
-  .people-table__account-marker { display: grid; place-items: center; flex-shrink: 0; width: 32px; min-height: 30px; color: var(--color-ink-muted); }
-  .people-table__account-marker svg { width: 14px; height: 14px; }
+  .people-table__account--proposed { gap: 0; padding-right: 0; border-style: dashed; border-color: var(--color-action); background: transparent; }
+  .people-table__account--hidden { border-color: var(--color-line-strong); }
+  .people-table__account--hidden .people-table__suggested-accounts { padding-right: 10px; }
+  .people-table__account > .people-table__accept { color: var(--color-action-dark); }
+  .people-table__account > .people-table__accept:hover { background: var(--color-action-soft); color: var(--color-action-dark); }
+  .people-table__account > .people-table__dismiss { border-radius: 0 var(--radius-control) var(--radius-control) 0; }
+  .people-table__suggested-accounts { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 14px; min-width: 0; }
+  .people-table__suggested-account { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
   .people-table__count { margin-left: 5px; color: var(--color-ink-muted); font-size: 0.78rem; font-weight: 400; }
-  .people-table__suggestion { display: grid; gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--color-line); }
-  .people-table__suggestion-label { color: var(--color-ink-muted); font-size: 0.7rem; }
-  .people-table__suggestion-content { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-  .people-table__suggestion-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .people-table__suggestion-actions .button { font-size: 0.72rem; }
-  .people-table__proposal-content { display: grid; gap: 8px; }
   .people-table__proposed-person { background: var(--color-surface-muted); }
   .people-table__proposed-name { display: grid; gap: 5px; min-width: 0; }
   .people-table__proposed-name > span { color: var(--color-ink-muted); font-size: 0.7rem; font-weight: 400; }
