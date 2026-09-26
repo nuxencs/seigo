@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Check, Link2, Plus, RotateCcw, Trash2, Unlink, UserRoundCheck, UsersRound, X } from "lucide-react";
 import { lazy, Suspense, useState, type FormEvent } from "react";
 import { ConfirmationDialog } from "../components/ConfirmationDialog";
+import { AccountAccessSelect } from "../components/AccountAccessSelect";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { MotionPage } from "../components/MotionPage";
 import { api } from "../lib/api";
@@ -94,6 +95,7 @@ export function PeoplePage() {
                         <span aria-hidden="true" className={`provider-dot provider-dot--${mapping.account.provider_kind}`} />
                         <div className="person-record__account-identity"><strong>{mapping.account.name}</strong><small>{mapping.account.connection_name}</small></div>
                         {mapping.account.credential_state === "requires_pin" && <span className="state-tag state-tag--warning">PIN needed</span>}
+                        <AccountAccessSelect account={mapping.account} disabled={busy} />
                         <button aria-label={`Unlink ${mapping.account.name} on ${mapping.account.connection_name} from ${person.name}`} className="icon-button person-record__unlink" disabled={busy} onClick={() => unmap.mutate({ personID: person.id, mappingID: mapping.id })} title={`Unlink ${mapping.account.name} on ${mapping.account.connection_name}`} type="button"><Unlink aria-hidden="true" /></button>
                       </li>
                     ))}

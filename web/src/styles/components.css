@@ -1,4 +1,6 @@
 @layer components {
+  .account-access { flex-shrink: 0; }
+  .account-access select { min-height: 30px; width: 132px; padding: 0.25rem 0.4rem; font-size: 0.76rem; }
   .button { @apply inline-flex h-[35px] min-h-[35px] cursor-pointer items-center justify-center gap-[0.45rem] rounded-control border border-line-strong bg-surface px-3 py-0 text-[0.82rem] font-semibold text-ink no-underline transition-colors duration-150 ease-out-seigo; }
   .button:hover:not(:disabled) { @apply border-control-hover-border bg-control-hover; }
   .button svg, .icon-button svg { @apply size-[15px]; }
@@ -303,6 +305,10 @@
   .detail-source-list .detail-section { @apply rounded-control border border-line bg-surface-muted p-3; }
   .detail-list { @apply m-0 list-none divide-y divide-line p-0; }
   .detail-list li { @apply flex min-h-11 items-center justify-between gap-4 py-2; }
+  .account-manage-list li { display: grid; grid-template-columns: minmax(120px, 1fr) 132px minmax(220px, 1fr); }
+  .account-manage-list li > :first-child { min-width: 0; overflow-wrap: anywhere; }
+  .account-manage-list li > :last-child { justify-self: end; }
+  .account-manage-list .pin-form { flex-wrap: wrap; justify-content: end; }
   .detail-list strong, .detail-list small { @apply block; }
   .detail-empty { @apply m-0 text-ink-muted; }
   .detail-dialog__message { @apply mb-4; }

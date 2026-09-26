@@ -90,6 +90,10 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 	if baselineName == "" {
 		return Plan{}, ErrBaselineInvalid
 	}
+	writableAccounts := make(map[string]bool, len(selected.Mappings))
+	for _, mapping := range selected.Mappings {
+		writableAccounts[mapping.Account.ID] = mapping.Account.AccessMode == connections.AccessReadWrite
+	}
 
 	view, err := service.inventory.View(ctx)
 	if err != nil {
@@ -126,7 +130,7 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 			continue
 		}
 		for _, destination := range items {
-			if destination.RemoteAccountID == baselineAccountID ||
+			if destination.RemoteAccountID == baselineAccountID || !writableAccounts[destination.RemoteAccountID] ||
 				(destination.MatchStatus != inventory.MatchAutomatic && destination.MatchStatus != inventory.MatchManual) ||
 				playbackEqual(baseline.Playback, destination.Playback) {
 				continue
@@ -254,6 +258,9 @@ type mutationApplyResult struct {
 
 func (run *propagationRun) applyMutation(ctx context.Context, plan Plan, mutation Mutation) mutationApplyResult {
 	access, err := run.inventoryAccess(ctx, mutation.Destination.RemoteAccountID)
+	if err == nil && access.account.AccessMode == connections.AccessReadOnly {
+		err = connections.ErrAccountReadOnly
+	}
 	if err == nil {
 		var sessions []providers.ActiveSession
 		sessions, err = run.activeSessions(ctx, access.connection.ID, access.connection.Kind)
@@ -262,17 +269,13 @@ func (run *propagationRun) applyMutation(ctx context.Context, plan Plan, mutatio
 		} else if activeSessionMatches(access.connection.Kind, sessions, access.account, mutation.Destination.RemoteID) {
 			err = errors.New("destination item is in an active session")
 		} else {
-			var writer providers.StateWriter
-			writer, err = run.service.providers.StateWriter(access.connection.Kind)
-			if err == nil {
-				err = run.providerRequest(ctx, access.connection.ID, false, func() error {
-					return writer.WritePlaybackState(ctx, providers.StateWriteRequest{
-						Endpoint: access.endpoint, AccountRemoteID: access.account.RemoteID,
-						RemoteItemID:   mutation.Destination.RemoteID,
-						PreviousStatus: mutation.From.Status, Playback: mutation.To,
-					})
+			err = run.providerRequest(ctx, access.connection.ID, false, func() error {
+				return run.service.connections.WritePlaybackState(ctx, mutation.Destination.RemoteAccountID, providers.StateWriteRequest{
+					Endpoint: access.endpoint, AccountRemoteID: access.account.RemoteID,
+					RemoteItemID:   mutation.Destination.RemoteID,
+					PreviousStatus: mutation.From.Status, Playback: mutation.To,
 				})
-			}
+			})
 		}
 	}
 	appliedAt := run.service.now().UTC()

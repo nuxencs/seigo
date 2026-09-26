@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nuxencs/seigo/internal/id"
@@ -19,7 +20,20 @@ var (
 	ErrCredentialAlreadyProvisioned = errors.New("remote account credential is already ready")
 	ErrLibraryNotFound              = errors.New("library not found")
 	ErrLibraryUnsupported           = errors.New("library is not supported")
+	ErrAccessModeInvalid            = errors.New("access_mode must be read_only or read_write")
+	ErrAccountReadOnly              = errors.New("the destination account is read-only; create a new preview or enable read/write access")
 )
+
+type AccessMode string
+
+const (
+	AccessReadOnly  AccessMode = "read_only"
+	AccessReadWrite AccessMode = "read_write"
+)
+
+func (mode AccessMode) Valid() bool {
+	return mode == AccessReadOnly || mode == AccessReadWrite
+}
 
 type Connection struct {
 	ID             string                 `json:"id"`
@@ -50,6 +64,7 @@ type RemoteAccount struct {
 	IsAdministrator bool                      `json:"is_administrator"`
 	IsDisabled      bool                      `json:"is_disabled"`
 	CredentialState providers.CredentialState `json:"credential_state"`
+	AccessMode      AccessMode                `json:"access_mode"`
 	EncryptedToken  []byte                    `json:"-"`
 	LastSeenAt      time.Time                 `json:"last_seen_at"`
 }
@@ -86,6 +101,7 @@ type Repository interface {
 	DeleteConnection(context.Context, string) error
 	RemoteAccount(context.Context, string) (RemoteAccount, error)
 	UpdateRemoteAccountCredential(context.Context, string, providers.CredentialState, []byte) error
+	UpdateRemoteAccountAccess(context.Context, string, AccessMode) error
 	UpdateLibraryEnabled(context.Context, string, string, bool) error
 }
 
@@ -94,6 +110,7 @@ type Service struct {
 	providers  *providers.Registry
 	secrets    *secrets.Manager
 	now        func() time.Time
+	accessMu   sync.RWMutex
 }
 
 func NewService(repository Repository, registry *providers.Registry, secretManager *secrets.Manager) *Service {
@@ -203,6 +220,38 @@ func (service *Service) List(ctx context.Context) ([]Connection, error) {
 
 func (service *Service) Delete(ctx context.Context, connectionID string) error {
 	return service.repository.DeleteConnection(ctx, connectionID)
+}
+
+func (service *Service) SetAccountAccess(ctx context.Context, accountID string, mode AccessMode) (RemoteAccount, error) {
+	if !mode.Valid() {
+		return RemoteAccount{}, ErrAccessModeInvalid
+	}
+	// Complete existing provider writes before confirming a permission change.
+	service.accessMu.Lock()
+	defer service.accessMu.Unlock()
+	if err := service.repository.UpdateRemoteAccountAccess(ctx, accountID, mode); err != nil {
+		return RemoteAccount{}, err
+	}
+	return service.repository.RemoteAccount(ctx, accountID)
+}
+
+// WritePlaybackState checks current account permissions, including when callers cache credentials.
+func (service *Service) WritePlaybackState(ctx context.Context, accountID string, request providers.StateWriteRequest) error {
+	service.accessMu.RLock()
+	defer service.accessMu.RUnlock()
+	account, err := service.repository.RemoteAccount(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if account.AccessMode != AccessReadWrite {
+		return ErrAccountReadOnly
+	}
+	writer, err := service.providers.StateWriter(account.ProviderKind)
+	if err != nil {
+		return err
+	}
+	request.AccountRemoteID = account.RemoteID
+	return writer.WritePlaybackState(ctx, request)
 }
 
 func (service *Service) SetLibraryEnabled(ctx context.Context, connectionID, libraryID string, enabled bool) (Connection, error) {
@@ -373,6 +422,7 @@ func (service *Service) buildSnapshot(ctx context.Context, connection Connection
 			IsAdministrator: account.IsAdministrator,
 			IsDisabled:      account.IsDisabled,
 			CredentialState: account.CredentialState,
+			AccessMode:      AccessReadWrite,
 			LastSeenAt:      now,
 		}
 		if account.Token != "" {

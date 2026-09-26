@@ -416,6 +416,30 @@ func (server *Server) listRemoteAccounts(writer http.ResponseWriter, request *ht
 	writeJSON(writer, http.StatusOK, map[string]any{"accounts": accounts})
 }
 
+func (server *Server) updateRemoteAccountAccess(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		AccessMode connections.AccessMode `json:"access_mode"`
+	}
+	if err := readJSON(request, &input); err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	account, err := server.connections.SetAccountAccess(request.Context(), chi.URLParam(request, "id"), input.AccessMode)
+	if err != nil {
+		switch {
+		case errors.Is(err, connections.ErrAccessModeInvalid):
+			writeProblem(writer, http.StatusBadRequest, "invalid_access_mode", err.Error())
+		case errors.Is(err, storage.ErrNotFound):
+			writeProblem(writer, http.StatusNotFound, "remote_account_not_found", "The remote account does not exist.")
+		default:
+			server.internalError(writer, request, err)
+		}
+		return
+	}
+	server.actionEvent(request).Str("account_id", account.ID).Str("access_mode", string(account.AccessMode)).Msg("remote account access updated")
+	writeJSON(writer, http.StatusOK, account)
+}
+
 func (server *Server) listPeople(writer http.ResponseWriter, request *http.Request) {
 	items, err := server.people.List(request.Context())
 	if err != nil {

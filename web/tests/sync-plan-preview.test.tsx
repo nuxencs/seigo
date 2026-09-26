@@ -37,7 +37,8 @@ describe("SyncPlanPreview", () => {
     const html = renderPreview(client);
 
     expect((html.match(/class="detail-trigger detail-trigger--strong"/g) ?? []).length).toBe(50);
-    expect(html).toContain(`Apply all ${plan.mutation_count.toLocaleString()} changes`);
+    expect(html).toContain("Apply changes");
+    expect(html).toContain(`${plan.mutation_count.toLocaleString()} changes`);
     expect(html).toContain("1-50 of 10000");
     expect(html).toContain("of 200");
     expect(html).toContain("From Jellyfin - Alex");

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -49,15 +50,16 @@ func (store *Store) SaveConnectionSnapshot(ctx context.Context, connection conne
 		return fmt.Errorf("upsert connection: %w", err)
 	}
 
+	// Discovery updates provider fields but preserves each existing account's local access mode.
 	for _, account := range connection.Accounts {
 		query, args, err = store.builder.Insert("remote_accounts").
 			Columns(
 				"id", "connection_id", "remote_id", "name", "is_administrator", "is_disabled",
-				"credential_state", "encrypted_token", "last_seen_at_unix",
+				"credential_state", "encrypted_token", "last_seen_at_unix", "access_mode",
 			).
 			Values(
 				account.ID, account.ConnectionID, account.RemoteID, account.Name, account.IsAdministrator,
-				account.IsDisabled, account.CredentialState, nullableBytes(account.EncryptedToken), account.LastSeenAt.Unix(),
+				account.IsDisabled, account.CredentialState, nullableBytes(account.EncryptedToken), account.LastSeenAt.Unix(), cmp.Or(account.AccessMode, connections.AccessReadWrite),
 			).
 			Suffix(`ON CONFLICT (id) DO UPDATE SET
 				name = excluded.name,
@@ -232,6 +234,24 @@ func (store *Store) UpdateLibraryEnabled(ctx context.Context, connectionID, libr
 	return nil
 }
 
+func (store *Store) UpdateRemoteAccountAccess(ctx context.Context, accountID string, mode connections.AccessMode) error {
+	if !mode.Valid() {
+		return connections.ErrAccessModeInvalid
+	}
+	query, args, err := store.builder.Update("remote_accounts").Set("access_mode", mode).Where(sq.Eq{"id": accountID}).ToSql()
+	if err != nil {
+		return fmt.Errorf("build remote account access update: %w", err)
+	}
+	result, err := store.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("update remote account access: %w", err)
+	}
+	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (store *Store) connectionSelect() sq.SelectBuilder {
 	return store.builder.Select(
 		"id", "kind", "name", "base_url", "server_id", "server_name", "server_version", "status",
@@ -277,7 +297,7 @@ func (store *Store) attachDiscovery(ctx context.Context, targets []*connections.
 
 	accountQuery, accountArgs, err := store.builder.Select(
 		"id", "connection_id", "remote_id", "name", "is_administrator", "is_disabled",
-		"credential_state", "encrypted_token", "last_seen_at_unix",
+		"credential_state", "encrypted_token", "last_seen_at_unix", "access_mode",
 	).From("remote_accounts").Where(sq.Eq{"connection_id": ids}).OrderBy("name ASC", "id ASC").ToSql()
 	if err != nil {
 		return fmt.Errorf("build remote accounts query: %w", err)
@@ -293,7 +313,7 @@ func (store *Store) attachDiscovery(ctx context.Context, targets []*connections.
 		var lastSeenAt int64
 		if err := accountRows.Scan(
 			&account.ID, &account.ConnectionID, &account.RemoteID, &account.Name, &account.IsAdministrator,
-			&account.IsDisabled, &credentialState, &encryptedToken, &lastSeenAt,
+			&account.IsDisabled, &credentialState, &encryptedToken, &lastSeenAt, &account.AccessMode,
 		); err != nil {
 			_ = accountRows.Close()
 			return fmt.Errorf("scan remote account: %w", err)

@@ -1,6 +1,6 @@
-// Three throwaway People layouts on /people?variant=A, B, or C; every edit stays in memory.
-import { Check, ChevronRight, Link2, Plus, RotateCcw, Search, Server, Trash2, Unlink, UsersRound } from "lucide-react";
-import { useState } from "react";
+// Four throwaway People layouts on /people?variant=A, B, C, or D; every edit stays in memory.
+import { Check, ChevronRight, GripVertical, Link2, Plus, RotateCcw, Search, Server, Trash2, Unlink, UsersRound, X } from "lucide-react";
+import { useState, type DragEvent } from "react";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { MotionPage } from "../components/MotionPage";
 import { PrototypeSwitcher } from "../components/PrototypeSwitcher";
@@ -11,9 +11,10 @@ const peoplePrototypeVariants = [
   { key: "A", name: "Account matrix" },
   { key: "B", name: "Person directory" },
   { key: "C", name: "Server lanes" },
+  { key: "D", name: "Drag and link" },
 ] as const;
 
-type Variant = "A" | "B" | "C";
+type Variant = "A" | "B" | "C" | "D";
 type ServerColumn = { id: string; name: string; kind?: string };
 type VariantProps = {
   people: Person[];
@@ -66,7 +67,7 @@ export function PeoplePagePrototype({ people: savedPeople, accounts: savedAccoun
   }
 
   const props: VariantProps = { people, accounts, servers, assign, remove };
-  const question = variant === "A" ? "Can you spot missing links across everyone at once?" : variant === "B" ? "Is it easier to manage one person in a focused workspace?" : "Is linking clearer when you start from each server’s users?";
+  const question = variant === "A" ? "Can you spot missing links across everyone at once?" : variant === "B" ? "Is it easier to manage one person in a focused workspace?" : variant === "C" ? "Is linking clearer when you start from each server’s users?" : "Drag server users to a person, or select a user and choose where to link them.";
 
   return <MotionPage className="page people-prototype">
     <header className="page-header"><div><h1>People</h1><p>{question}</p></div><button className="button button--primary" onClick={() => setAdding(!adding)} type="button"><Plus aria-hidden="true" /> Add person</button></header>
@@ -77,6 +78,7 @@ export function PeoplePagePrototype({ people: savedPeople, accounts: savedAccoun
       {variant === "A" && <PeopleMatrixPrototype {...props} />}
       {variant === "B" && <PeopleDirectoryPrototype {...props} />}
       {variant === "C" && <PeopleServerLanesPrototype {...props} />}
+      {variant === "D" && <PeopleDragAndLinkPrototype {...props} />}
     </>}
     <div className="people-prototype__state"><details><summary>Review trial links ({linkedCount})</summary><ul>{people.map((person) => <li key={person.id}><strong>{person.name}</strong><span>{person.mappings.map((mapping) => `${mapping.account.connection_name}: ${mapping.account.name}`).join("; ") || "No server users linked"}</span></li>)}</ul></details><button className="button button--compact" onClick={() => { setEdits({}); setAddedPeople([]); setNotice("Prototype changes reset."); }} type="button"><RotateCcw aria-hidden="true" /> Reset changes</button></div>
     {notice && <p className="people-prototype__notice" role="status">{notice} Real data is unchanged.</p>}
@@ -129,6 +131,58 @@ export function PeopleServerLanesPrototype({ people, accounts, servers, assign, 
       return <li className={owner ? undefined : "people-lanes-prototype__unassigned"} key={account.id}><span className="people-lanes-prototype__account"><strong>{account.name}</strong>{account.credential_state === "requires_pin" && <small>PIN needed</small>}</span><select aria-label={`Person for ${account.name} on ${server.name}`} onChange={(event) => assign(account.id, event.target.value)} value={owner?.id ?? ""}><option value="">Not linked</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></li>;
     })}</ul></section>;
   })}</div><section aria-labelledby="people-lanes-roster" className="people-lanes-prototype__roster"><header><h2 id="people-lanes-roster">People</h2><p>Select a person beside each server user to connect them.</p></header><ul>{people.map((person) => <li key={person.id}><div><strong>{person.name}</strong><small>{person.mappings.length} linked users</small></div><PrototypeSyncState person={person} /><button aria-label={`Remove ${person.name}`} className="icon-button icon-button--danger" onClick={() => remove(person.id)} type="button"><Trash2 aria-hidden="true" /></button></li>)}</ul></section></div>;
+}
+
+export function PeopleDragAndLinkPrototype({ people, accounts, assign, remove }: VariantProps) {
+  const [query, setQuery] = useState("");
+  const [selectedID, setSelectedID] = useState("");
+  const [draggedID, setDraggedID] = useState("");
+  const [dropTarget, setDropTarget] = useState("");
+  const ownerByAccount = new Map(people.flatMap((person) => person.mappings.map((mapping) => [mapping.account.id, person] as const)));
+  const selected = accounts.find((account) => account.id === selectedID);
+  const active = accounts.find((account) => account.id === (draggedID || selectedID));
+  const unlinked = accounts.filter((account) => !ownerByAccount.has(account.id));
+  const visible = unlinked.filter((account) => `${account.name} ${account.connection_name}`.toLowerCase().includes(query.trim().toLowerCase()));
+
+  function canLink(account: RemoteAccount, person: Person) {
+    return !person.mappings.some((mapping) => mapping.account.connection_id === account.connection_id);
+  }
+
+  function link(account: RemoteAccount, personID: string) {
+    assign(account.id, personID);
+    setSelectedID("");
+    setDraggedID("");
+    setDropTarget("");
+  }
+
+  function drop(event: DragEvent<HTMLElement>, person?: Person) {
+    event.preventDefault();
+    const account = accounts.find((candidate) => candidate.id === event.dataTransfer.getData("text/plain"));
+    if (account && draggedID === account.id && (!person || canLink(account, person))) link(account, person?.id ?? "");
+    setDraggedID("");
+    setDropTarget("");
+  }
+
+  function chip(account: RemoteAccount) {
+    return <button aria-label={`Select ${account.name} on ${account.connection_name}`} aria-pressed={selectedID === account.id} className="people-drag-prototype__chip" draggable key={account.id} onClick={() => setSelectedID(selectedID === account.id ? "" : account.id)} onDragEnd={() => { setDraggedID(""); setDropTarget(""); }} onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", account.id); setDraggedID(account.id); setSelectedID(account.id); }} type="button"><GripVertical aria-hidden="true" /><span aria-hidden="true" className={`provider-dot provider-dot--${account.provider_kind}`} /><span><strong>{account.name}</strong><small>{account.connection_name}</small></span>{account.credential_state === "requires_pin" && <small className="people-drag-prototype__pin">PIN</small>}</button>;
+  }
+
+  return <section aria-label="Drag and link server users" className="panel people-drag-prototype">
+    <div className="people-drag-prototype__selection" role="status"><span>{selected ? <><strong>{selected.name}</strong> on {selected.connection_name}. Choose a person below.</> : "Drag a user onto a person. You can also select a user, then press Link user."}</span>{selected && <button aria-label="Clear selected user" className="icon-button" onClick={() => setSelectedID("")} type="button"><X aria-hidden="true" /></button>}</div>
+    <div className="people-drag-prototype__workspace">
+      <div className="people-drag-prototype__people"><header><h2>People</h2><span>One user per server</span></header>{people.map((person) => {
+        const valid = active ? canLink(active, person) : false;
+        const selectedValid = selected ? canLink(selected, person) : false;
+        const owner = selected ? ownerByAccount.get(selected.id) : undefined;
+        return <section aria-label={`Linked users for ${person.name}`} className={`people-drag-prototype__person${draggedID && valid ? " is-available" : ""}${dropTarget === person.id ? " is-over" : ""}`} key={person.id} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(""); }} onDragOver={(event) => { if (draggedID && valid) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropTarget(person.id); } }} onDrop={(event) => drop(event, person)}>
+          <div className="people-drag-prototype__identity"><h3>{person.name}</h3><PrototypeSyncState person={person} /></div>
+          <div className="people-drag-prototype__links"><div className="people-drag-prototype__chips">{person.mappings.map((mapping) => chip(mapping.account))}{person.mappings.length === 0 && <span className="people-drag-prototype__empty">No users linked</span>}</div>{selected ? <div className="people-drag-prototype__destination"><button aria-label={`${owner ? "Move" : "Link"} selected user to ${person.name}`} className="button button--compact" disabled={!selectedValid} onClick={() => { if (selectedValid) link(selected, person.id); }} type="button"><Link2 aria-hidden="true" />{owner ? "Move here" : "Link user"}</button>{!selectedValid && <small>{owner?.id === person.id ? "Already linked here" : `${selected.connection_name} already linked`}</small>}</div> : <span className="people-drag-prototype__drop-hint">Drop a user here</span>}</div>
+          <button aria-label={`Remove ${person.name}`} className="icon-button icon-button--danger" onClick={() => remove(person.id)} type="button"><Trash2 aria-hidden="true" /></button>
+        </section>;
+      })}{people.length === 0 && <p className="empty-row">Add a person to start linking server users.</p>}</div>
+      <aside aria-label="Unlinked server users" className={`people-drag-prototype__tray${dropTarget === "unlinked" ? " is-over" : ""}`} onDragOver={(event) => { if (draggedID && ownerByAccount.has(draggedID)) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropTarget("unlinked"); } }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(""); }} onDrop={(event) => drop(event)}><header><h2>Unlinked users</h2><span>{unlinked.length}</span></header><label className="people-drag-prototype__search"><Search aria-hidden="true" /><input aria-label="Find an unlinked user" onChange={(event) => setQuery(event.target.value)} placeholder="Find user or server" value={query} /></label><div className="people-drag-prototype__pool">{visible.map(chip)}{visible.length === 0 && <p>{query ? "No users match this search." : "All users are linked."}</p>}</div><footer>{selected && ownerByAccount.has(selected.id) ? <button className="button button--compact" onClick={() => link(selected, "")} type="button"><Unlink aria-hidden="true" /> Unlink selected user</button> : <span>Drop a linked user here to unlink.</span>}</footer></aside>
+    </div>
+  </section>;
 }
 
 function PrototypeSyncState({ person }: { person: Person }) {

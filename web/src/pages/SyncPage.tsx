@@ -35,7 +35,7 @@ export function SyncPage() {
   }, [people]);
 
   const selectedPerson = useMemo(() => people.find((person) => person.id === personID), [people, personID]);
-  const destinationMappings = selectedPerson?.mappings.filter((mapping) => mapping.account.id !== startingAccountID) ?? [];
+  const destinationMappings = selectedPerson?.mappings.filter((mapping) => mapping.account.id !== startingAccountID && mapping.account.access_mode !== "read_only") ?? [];
   const refresh = async () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["sync"] }),
     queryClient.invalidateQueries({ queryKey: ["people"] }),
@@ -100,7 +100,7 @@ export function SyncPage() {
                 <span id="sync-destinations-label">To linked users</span>
                 {startingAccountID && destinationMappings.length > 0 ? (
                   <ul>{destinationMappings.map(({ account }) => <li key={account.id}><strong>{account.connection_name}</strong> - {account.name}</li>)}</ul>
-                ) : <p>{!selectedPerson ? "Select a person first" : !startingAccountID ? "Select a starting server first" : "No destination users"}</p>}
+                ) : <p>{!selectedPerson ? "Select a person first" : !startingAccountID ? "Select a starting server first" : "No users can receive changes"}</p>}
               </div>
             </div>
             <div className="initial-sync-actions"><StatefulButton active={preview.isPending} activeContent={<><WorkingIcon active /> Preparing...</>} className="button button--primary" disabled={busy || !personID || !startingAccountID || (selectedPerson?.mappings.length ?? 0) < 2} idleContent={<><Eye aria-hidden="true" /> Preview changes</>} onClick={() => preview.mutate()} type="button" /></div>

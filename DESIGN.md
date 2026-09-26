@@ -326,7 +326,7 @@ When a button changes between idle and working states, transition its icon, labe
 
 ### Account Link Suggestions
 
-Keep each Person in a compact row with their name, sync state, linked account and server names, and actions. Use plain account rows with provider dots instead of nested cards. **Link user** reveals that Person's selector and closes it after a successful link. Keep unlink actions beside their accounts and retain the remove confirmation. Stack each record on narrow screens.
+Keep each Person in a compact row with their name, sync state, linked account and server names, and actions. Use plain account rows with provider dots instead of nested cards. **Link user** reveals that Person's selector and closes it after a successful link. Keep a compact **Read only** / **Read and write** selector beside each account. The same control is available in server management. Read-only accounts supply state but receive no sync writes. Keep unlink actions beside their accounts and retain the remove confirmation. Stack each record on narrow screens.
 
 On People, suggest exact normalized display-name matches only when the accounts come from different servers. If all accounts are unmapped, let the administrator edit the proposed Person name and create the Person and mappings in one approval. If one account already belongs to a Person, propose linking the remaining accounts to that Person. Do not create an approval when accounts already belong to different People or when one server has multiple same-name candidates.
 
@@ -360,7 +360,7 @@ Open one server management dialog from the server name or Edit action. Put Name,
 
 Keep initial-sync setup in one compact desktop row: Person, **Copy from**, **To linked users**, and **Preview changes**. Group source and destinations together, with an arrow only between them. The Person supplies context and is never an arrow endpoint. Stack controls as space decreases. Changing the Person or starting server clears the visible preview.
 
-Load preview changes from the server in pages of 50. Keep the Person, starting server account, total count, and Apply action outside the bounded table scroll area. Keep column headings visible while scrolling and use the shared pagination controls below the table. The Apply action covers the complete plan, including changes on other pages. Do not load or render the full mutation list in the browser.
+Load preview changes from the server in pages of 50. Keep the Person, starting server account, total count, and Apply action outside the bounded table scroll area. Keep column headings visible while scrolling and use the shared pagination controls below the table. Retain the current rows while the next page loads. Keep the table height fixed for paginated plans, including the last page, so the controls do not move. Show a small loading indicator over the table and keep page labels tied to the visible rows. Use a check icon and **Apply changes** for the primary action. It covers the complete plan, including changes on other pages. Do not load or render the full mutation list in the browser.
 
 When the selected Person has fewer than two linked server users, place a compact notice directly below the initial-sync controls. Align the Lucide `UsersRound` icon with the plain instruction **Link at least two server users first.** Add the **Open people** link in the same line. Separate the notice with the panel divider and standard 0.75rem by 0.9rem spacing. Do not use a large empty state or urgent error treatment for this prerequisite.
 

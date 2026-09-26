@@ -52,6 +52,7 @@ export type ActivityPage = {
 };
 
 export type ProviderKind = "plex" | "jellyfin" | "emby";
+export type AccountAccessMode = "read_only" | "read_write";
 
 export type RemoteAccount = {
   id: string;
@@ -63,6 +64,7 @@ export type RemoteAccount = {
   is_administrator: boolean;
   is_disabled: boolean;
   credential_state: "connection" | "account" | "requires_pin";
+  access_mode: AccountAccessMode;
   last_seen_at: string;
 };
 
@@ -464,6 +466,11 @@ export const api = {
     request<RemoteAccount>(`/api/v1/remote-accounts/${encodeURIComponent(id)}/credential`, {
       method: "POST",
       body: JSON.stringify({ pin }),
+    }),
+  setAccountAccess: (id: string, accessMode: AccountAccessMode) =>
+    request<RemoteAccount>(`/api/v1/remote-accounts/${encodeURIComponent(id)}/access`, {
+      method: "PUT",
+      body: JSON.stringify({ access_mode: accessMode }),
     }),
   deleteConnection: (id: string) =>
     request<void>(`/api/v1/connections/${encodeURIComponent(id)}`, { method: "DELETE" }),

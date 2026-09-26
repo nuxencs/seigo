@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	stdsync "sync"
 	"time"
@@ -198,6 +199,9 @@ func (run *propagationRun) propagateDestination(ctx context.Context, winner Obse
 	if err != nil {
 		return propagationFailure(destination, err), nil
 	}
+	if access.account.AccessMode == connections.AccessReadOnly {
+		return report, nil
+	}
 	sessions, err := run.activeSessions(ctx, access.connection.ID, access.connection.Kind)
 	if err != nil {
 		return propagationFailure(destination, fmt.Errorf("read active %s sessions: %w", access.connection.Kind, err)), nil
@@ -210,14 +214,14 @@ func (run *propagationRun) propagateDestination(ctx context.Context, winner Obse
 		report.Active = 1
 		return report, nil
 	}
-	writer, err := run.service.providers.StateWriter(access.connection.Kind)
-	if err == nil {
-		err = run.providerRequest(ctx, access.connection.ID, false, func() error {
-			return writer.WritePlaybackState(ctx, providers.StateWriteRequest{
-				Endpoint: access.endpoint, AccountRemoteID: access.account.RemoteID, RemoteItemID: destination.RemoteID,
-				PreviousStatus: destination.Playback.Status, Playback: winner.Playback,
-			})
+	err = run.providerRequest(ctx, access.connection.ID, false, func() error {
+		return run.service.connections.WritePlaybackState(ctx, destination.RemoteAccountID, providers.StateWriteRequest{
+			Endpoint: access.endpoint, AccountRemoteID: access.account.RemoteID, RemoteItemID: destination.RemoteID,
+			PreviousStatus: destination.Playback.Status, Playback: winner.Playback,
 		})
+	})
+	if errors.Is(err, connections.ErrAccountReadOnly) {
+		return report, nil
 	}
 	appliedAt := run.service.now().UTC()
 	if err != nil {

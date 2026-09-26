@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2 } from "lucide-react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Check, CheckCircle2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, type AccountItem, type SyncPlan } from "../lib/api";
 import { PaginationBar } from "./PaginationBar";
@@ -24,12 +24,14 @@ export function SyncPlanPreview({ applying, baselineName, busy, onApply, onSelec
     queryFn: ({ signal }) => api.syncPlanMutations(plan.id, offset, signal),
     enabled: plan.mutation_count > 0,
     gcTime: 60_000,
+    placeholderData: keepPreviousData,
   });
   const pagination = mutations.data?.pagination ?? { total: plan.mutation_count, limit: 50, offset };
   const changeCount = plan.mutation_count.toLocaleString();
   const canApply = plan.status !== "applied" && plan.status !== "applying";
   const reviewUnavailable = plan.mutation_count > 0 && (!mutations.data || mutations.isError);
-  const applyLabel = plan.mutation_count === 0 ? "Enable automatic sync" : plan.status === "failed" ? "Retry remaining changes" : `Apply all ${changeCount} changes`;
+  const applyLabel = plan.mutation_count === 0 ? "Enable automatic sync" : plan.status === "failed" ? "Retry remaining changes" : "Apply changes";
+  const displayedPage = Math.floor(pagination.offset / pagination.limit) + 1;
 
   function changePage(nextPage: number) {
     setPage(nextPage);
@@ -45,7 +47,7 @@ export function SyncPlanPreview({ applying, baselineName, busy, onApply, onSelec
         </div>
         <div className="sync-preview__actions">
           <span className={`state-tag state-tag--${plan.status}`}>{plan.status}</span>
-          {canApply && <StatefulButton active={applying} activeContent={<><WorkingIcon active /> Applying...</>} className="button button--primary" disabled={busy || reviewUnavailable} idleContent={applyLabel} onClick={onApply} type="button" />}
+          {canApply && <StatefulButton active={applying} activeContent={<><WorkingIcon active /> Applying...</>} className="button button--primary" disabled={busy || reviewUnavailable} idleContent={<><Check aria-hidden="true" />{applyLabel}</>} onClick={onApply} type="button" />}
         </div>
       </div>
       {plan.status === "failed" && <p className="sync-preview__notice">Successful changes will not repeat.</p>}
@@ -54,7 +56,9 @@ export function SyncPlanPreview({ applying, baselineName, busy, onApply, onSelec
       ) : (
         <>
           {mutations.isError && <div className="sync-preview__error" role="alert"><span>{mutations.error.message}</span><button className="button button--compact" onClick={() => void mutations.refetch()} type="button">Try again</button></div>}
-          <div aria-busy={mutations.isFetching} className="table-scroll sync-preview__table-scroll" ref={tableScroll} tabIndex={0} role="region" aria-label="Sync changes">
+          <div className="sync-preview__viewport">
+          {mutations.isPlaceholderData && <span className="sync-preview__loading" role="status"><WorkingIcon active /> Loading page {page}</span>}
+          <div aria-busy={mutations.isFetching} className={`table-scroll sync-preview__table-scroll${plan.mutation_count > 50 ? " sync-preview__table-scroll--paged" : ""}`} ref={tableScroll} tabIndex={0} role="region" aria-label="Sync changes">
             <table className="data-table sync-preview__table">
               <colgroup><col /><col /><col /><col /><col /></colgroup>
               <thead><tr><th>Title</th><th>Destination</th><th>Current</th><th>New</th><th>Status</th></tr></thead>
@@ -70,7 +74,8 @@ export function SyncPlanPreview({ applying, baselineName, busy, onApply, onSelec
             </table>
             {mutations.isPending && <span className="sr-only" role="status">Loading changes</span>}
           </div>
-          <PaginationBar fetching={mutations.isFetching || busy} onPage={changePage} page={page} pagination={pagination} />
+          </div>
+          <PaginationBar fetching={mutations.isFetching || busy} onPage={changePage} page={displayedPage} pagination={pagination} />
         </>
       )}
     </section>

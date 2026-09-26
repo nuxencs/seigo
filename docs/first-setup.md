@@ -20,13 +20,17 @@ Plex Home users can require a four-digit PIN. Enter or change the PIN beside tha
 
 Create one Person for each human whose state must synchronize. Map that Person's existing remote accounts. A remote account can belong to only one Person.
 
+Set each account to **Read only** or **Read and write** on People or in the server management dialog. All accounts start as **Read and write**. A read-only account supplies watch state but never receives sync writes. The setting remains after a server refresh. Set all linked accounts to **Read and write** for sync in both directions.
+
+Read-only protects an account from writes. Other accounts can still supply later playback changes. This setting does not make one account the exclusive source of state. If you change a destination to read-only after creating a preview, create a new preview. An older plan cannot write to that account and reports its blocked changes as failed.
+
 ## 5. Review matching
 
 Select **Scan and match** on the Matches page. You can leave the page while the scan runs. Episodes match by a shared series ID plus season and episode coordinates. A comparable series-ID disagreement requires review. Direct episode IDs remain available for diagnostics but do not create or veto episode matches. If two servers expose the same files at the same full paths, place them in the same Shared storage group in their server dialogs. Exact paths in that group can resolve metadata conflicts. Title and year only create suggestions. Resolve remaining conflicts before synchronization.
 
 ## 6. Preview the initial sync
 
-Open Sync. Select the Person and the server account whose current state must seed the other mapped accounts. Select **Preview changes**. The review loads 50 changes at a time. Use the page controls to review the full plan, then apply it only when it is correct. The Apply action covers every change in the plan, including changes on other pages.
+Open Sync. Select the Person and the server account whose current state must seed the other mapped accounts. Select **Preview changes**. The review loads 50 changes at a time. Use the page controls to review the full plan, then apply it only when it is correct. The **Apply changes** action covers every change in the plan, including changes on other pages.
 
 The apply operation does not change an item that is active on its destination server. The plan remains failed and retryable until all provider writes succeed and no destination item is active. A retry skips mutations that already succeeded.
 
