@@ -67,7 +67,9 @@ func run(logger zerolog.Logger, applicationConfig config.Config, arguments ...st
 	if err != nil {
 		return err
 	}
-	providerRegistry := providers.NewRegistry(&http.Client{Timeout: 30 * time.Second})
+	providerClient := providers.NewHTTPClient()
+	defer providerClient.CloseIdleConnections()
+	providerRegistry := providers.NewRegistry(providerClient)
 	connectionService := connections.NewService(store, providerRegistry, secretManager)
 	peopleService := people.NewService(store)
 	inventoryService := inventory.NewService(store, connectionService, peopleService, providerRegistry, logger)

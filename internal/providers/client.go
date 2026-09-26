@@ -10,11 +10,20 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const maximumResponseSize = 8 << 20
 
 var errProviderResponseTooLarge = errors.New("provider response exceeds size limit")
+
+// NewHTTPClient creates the shared client for media-server requests.
+func NewHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Retain the write workers' connections between bursts, including TLS sessions.
+	transport.MaxIdleConnsPerHost = MaximumConcurrentStateWrites
+	return &http.Client{Timeout: 30 * time.Second, Transport: transport}
+}
 
 type responseLimitReader struct {
 	reader    io.Reader
