@@ -25,10 +25,8 @@
   .people-table__suggested-account { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
   .people-table__count { margin-left: 5px; color: var(--color-ink-muted); font-size: 0.78rem; font-weight: 400; }
   .people-table__proposed-person { background: var(--color-surface-muted); }
-  .people-table__proposed-name { display: grid; gap: 5px; min-width: 0; }
-  .people-table__proposed-name > span { color: var(--color-ink-muted); font-size: 0.7rem; font-weight: 400; }
-  .people-table__proposed-name input { width: 100%; min-width: 0; min-height: 32px; padding: 5px 7px; font-size: 0.8rem; }
-  .people-table__proposed-name input[aria-invalid="true"] { border-color: var(--color-problem); }
+  .people-table__proposed-name { display: block; width: 100%; min-width: 0; height: 32px; min-height: 32px; padding: 5px 7px; font-size: 0.8rem; }
+  .people-table__proposed-name[aria-invalid="true"] { border-color: var(--color-problem); }
   .people-table__name-error { margin: 5px 0 0; color: var(--color-problem-ink); font-size: 0.7rem; font-weight: 400; }
   .people-table__direction { display: inline-flex; align-items: center; color: var(--color-ink-muted); }
   .people-table__direction svg { width: 13px; height: 13px; }
@@ -86,6 +84,6 @@
     .people-table tbody td[colspan] { grid-column: 1 / -1; }
     .people-table tbody tr.people-table__proposed-person { grid-template-columns: minmax(0, 1fr) auto; }
     .people-table tbody tr.people-table__proposed-person td:last-child { display: none; }
-    .people-table__proposed-name input { max-width: 200px; }
+    .people-table__proposed-name { max-width: 200px; }
   }
 }

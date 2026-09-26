@@ -40,7 +40,7 @@ export function ProposedPersonRow({ suggestion, controls, busy, people }: Sugges
   const nameTaken = isPersonNameTaken(people, name);
 
   return <tr className={`people-table__proposed-person${suggestion.dismissed ? " people-table__proposed-person--hidden" : ""}`}>
-    <th scope="row"><label className="people-table__proposed-name"><span>{suggestion.dismissed ? "Hidden proposal" : "Proposed person"}</span><input aria-describedby={nameTaken ? errorID : undefined} aria-invalid={nameTaken || undefined} aria-label={`Person name for ${suggestion.name} suggestion`} disabled={busy || suggestion.dismissed} maxLength={80} onChange={(event) => controls.onNameChange(suggestion.fingerprint, event.target.value)} value={name} /></label>{nameTaken && <p className="people-table__name-error" id={errorID}>Name already used. Enter a different name.</p>}</th>
+    <th scope="row"><input aria-describedby={nameTaken ? errorID : undefined} aria-invalid={nameTaken || undefined} aria-label={`Person name for ${suggestion.name} suggestion`} className="people-table__proposed-name" disabled={busy || suggestion.dismissed} maxLength={80} onChange={(event) => controls.onNameChange(suggestion.fingerprint, event.target.value)} value={name} />{nameTaken && <p className="people-table__name-error" id={errorID}>Name already used. Enter a different name.</p>}</th>
     <td><div className="people-table__accounts"><SuggestedAccountLinks busy={busy} controls={controls} nameTaken={nameTaken} suggestion={suggestion} /></div></td>
     <td><span className="state-tag">Not created</span></td>
     <td />
