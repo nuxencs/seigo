@@ -1,10 +1,11 @@
-// Four throwaway People layouts on /people?variant=A, B, C, or D; every edit stays in memory.
+// Five throwaway People layouts on /people?variant=A through E; every edit stays in memory.
 import { Check, ChevronRight, GripVertical, Link2, Plus, RotateCcw, Search, Server, Trash2, Unlink, UsersRound, X } from "lucide-react";
 import { useState, type DragEvent } from "react";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { MotionPage } from "../components/MotionPage";
 import { PrototypeSwitcher } from "../components/PrototypeSwitcher";
 import type { Person, RemoteAccount } from "../lib/api";
+import { PeoplePillsPrototype } from "./PeoplePills.prototype";
 import "./people-page.prototype.css";
 
 const peoplePrototypeVariants = [
@@ -12,11 +13,12 @@ const peoplePrototypeVariants = [
   { key: "B", name: "Person directory" },
   { key: "C", name: "Server lanes" },
   { key: "D", name: "Drag and link" },
+  { key: "E", name: "Account pills" },
 ] as const;
 
-type Variant = "A" | "B" | "C" | "D";
+type Variant = "A" | "B" | "C" | "D" | "E";
 type ServerColumn = { id: string; name: string; kind?: string };
-type VariantProps = {
+export type VariantProps = {
   people: Person[];
   accounts: RemoteAccount[];
   servers: ServerColumn[];
@@ -67,7 +69,7 @@ export function PeoplePagePrototype({ people: savedPeople, accounts: savedAccoun
   }
 
   const props: VariantProps = { people, accounts, servers, assign, remove };
-  const question = variant === "A" ? "Can you spot missing links across everyone at once?" : variant === "B" ? "Is it easier to manage one person in a focused workspace?" : variant === "C" ? "Is linking clearer when you start from each server’s users?" : "Drag server users to a person, or select a user and choose where to link them.";
+  const question = variant === "A" ? "Can you spot missing links across everyone at once?" : variant === "B" ? "Is it easier to manage one person in a focused workspace?" : variant === "C" ? "Is linking clearer when you start from each server’s users?" : variant === "D" ? "Drag server users to a person, or select a user and choose where to link them." : "Link each person’s accounts across your servers.";
 
   return <MotionPage className="page people-prototype">
     <header className="page-header"><div><h1>People</h1><p>{question}</p></div><button className="button button--primary" onClick={() => setAdding(!adding)} type="button"><Plus aria-hidden="true" /> Add person</button></header>
@@ -79,6 +81,7 @@ export function PeoplePagePrototype({ people: savedPeople, accounts: savedAccoun
       {variant === "B" && <PeopleDirectoryPrototype {...props} />}
       {variant === "C" && <PeopleServerLanesPrototype {...props} />}
       {variant === "D" && <PeopleDragAndLinkPrototype {...props} />}
+      {variant === "E" && <PeoplePillsPrototype {...props} />}
     </>}
     <div className="people-prototype__state"><details><summary>Review trial links ({linkedCount})</summary><ul>{people.map((person) => <li key={person.id}><strong>{person.name}</strong><span>{person.mappings.map((mapping) => `${mapping.account.connection_name}: ${mapping.account.name}`).join("; ") || "No server users linked"}</span></li>)}</ul></details><button className="button button--compact" onClick={() => { setEdits({}); setAddedPeople([]); setNotice("Prototype changes reset."); }} type="button"><RotateCcw aria-hidden="true" /> Reset changes</button></div>
     {notice && <p className="people-prototype__notice" role="status">{notice} Real data is unchanged.</p>}

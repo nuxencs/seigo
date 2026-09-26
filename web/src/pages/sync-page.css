@@ -64,9 +64,9 @@
   .sync-preview__notice { margin: 0; padding: 0.55rem 0.9rem; color: var(--color-ink-muted); font-size: 0.78rem; }
   .sync-preview__error { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 0.9rem; background: var(--color-problem-soft); color: var(--color-problem-ink); }
 
-  .sync-preview__viewport { position: relative; }
-  .sync-preview__loading { position: absolute; top: 2.6rem; right: 1rem; z-index: 2; display: flex; align-items: center; gap: 0.4rem; border: 1px solid var(--color-line); border-radius: 4px; padding: 0.4rem 0.6rem; background: var(--color-surface); font-size: 0.78rem; }
-  .sync-preview__loading svg { width: 14px; height: 14px; }
+  .sync-preview__cell { position: relative; }
+  .sync-preview__cell-content--loading { visibility: hidden; }
+  .sync-preview__cell-skeleton { position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); }
   .sync-preview__table-scroll {
     max-height: min(42dvh, 440px);
     overflow: auto;

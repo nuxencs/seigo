@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Check, CheckCircle2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { api, type AccountItem, type SyncPlan } from "../lib/api";
 import { PaginationBar } from "./PaginationBar";
 import { StatefulButton } from "./StatefulButton";
@@ -26,12 +26,12 @@ export function SyncPlanPreview({ applying, baselineName, busy, onApply, onSelec
     gcTime: 60_000,
     placeholderData: keepPreviousData,
   });
-  const pagination = mutations.data?.pagination ?? { total: plan.mutation_count, limit: 50, offset };
+  const pagination = !mutations.isPlaceholderData && mutations.data ? mutations.data.pagination : { total: plan.mutation_count, limit: 50, offset };
   const changeCount = plan.mutation_count.toLocaleString();
   const canApply = plan.status !== "applied" && plan.status !== "applying";
   const reviewUnavailable = plan.mutation_count > 0 && (!mutations.data || mutations.isError);
   const applyLabel = plan.mutation_count === 0 ? "Enable automatic sync" : plan.status === "failed" ? "Retry remaining changes" : "Apply changes";
-  const displayedPage = Math.floor(pagination.offset / pagination.limit) + 1;
+  const loadingPage = mutations.isPending || mutations.isPlaceholderData;
 
   function changePage(nextPage: number) {
     setPage(nextPage);
@@ -56,30 +56,35 @@ export function SyncPlanPreview({ applying, baselineName, busy, onApply, onSelec
       ) : (
         <>
           {mutations.isError && <div className="sync-preview__error" role="alert"><span>{mutations.error.message}</span><button className="button button--compact" onClick={() => void mutations.refetch()} type="button">Try again</button></div>}
-          <div className="sync-preview__viewport">
-          {mutations.isPlaceholderData && <span className="sync-preview__loading" role="status"><WorkingIcon active /> Loading page {page}</span>}
           <div aria-busy={mutations.isFetching} className={`table-scroll sync-preview__table-scroll${plan.mutation_count > 50 ? " sync-preview__table-scroll--paged" : ""}`} ref={tableScroll} tabIndex={0} role="region" aria-label="Sync changes">
             <table className="data-table sync-preview__table">
               <colgroup><col /><col /><col /><col /><col /></colgroup>
               <thead><tr><th>Title</th><th>Destination</th><th>Current</th><th>New</th><th>Status</th></tr></thead>
               <tbody>{mutations.isPending ? <SyncPreviewSkeletonRows /> : (mutations.data?.mutations ?? []).map((mutation) => (
                 <tr key={mutation.id}>
-                  <td><button className="detail-trigger detail-trigger--strong" onClick={() => onSelectItem(mutation.destination)} type="button">{displayMutationTitle(mutation.destination)}</button></td>
-                  <td>{mutation.destination.connection_name}<small>{mutation.destination.account_name}</small></td>
-                  <td><PlaybackValue status={mutation.from.status} position={mutation.from.position_ms} /></td>
-                  <td><PlaybackValue status={mutation.to.status} position={mutation.to.position_ms} /></td>
-                  <td><span className={`state-tag state-tag--${mutation.state}`}>{mutation.state}</span>{mutation.error_message && <small>{mutation.error_message}</small>}</td>
+                  <SyncPreviewCell loading={loadingPage} kind="title"><button className="detail-trigger detail-trigger--strong" disabled={loadingPage} onClick={() => onSelectItem(mutation.destination)} type="button">{displayMutationTitle(mutation.destination)}</button></SyncPreviewCell>
+                  <SyncPreviewCell loading={loadingPage} kind="server" secondary>{mutation.destination.connection_name}<small>{mutation.destination.account_name}</small></SyncPreviewCell>
+                  <SyncPreviewCell loading={loadingPage} kind="status" secondary={mutation.from.status === "in_progress"}><PlaybackValue status={mutation.from.status} position={mutation.from.position_ms} /></SyncPreviewCell>
+                  <SyncPreviewCell loading={loadingPage} kind="status" secondary={mutation.to.status === "in_progress"}><PlaybackValue status={mutation.to.status} position={mutation.to.position_ms} /></SyncPreviewCell>
+                  <SyncPreviewCell loading={loadingPage} kind="status" secondary={Boolean(mutation.error_message)}><span className={`state-tag state-tag--${mutation.state}`}>{mutation.state}</span>{mutation.error_message && <small>{mutation.error_message}</small>}</SyncPreviewCell>
                 </tr>
               ))}</tbody>
             </table>
-            {mutations.isPending && <span className="sr-only" role="status">Loading changes</span>}
+            {loadingPage && <span className="sr-only" role="status">Loading changes, page {page}</span>}
           </div>
-          </div>
-          <PaginationBar fetching={mutations.isFetching || busy} onPage={changePage} page={displayedPage} pagination={pagination} />
+          <PaginationBar fetching={mutations.isFetching || busy} onPage={changePage} page={page} pagination={pagination} />
         </>
       )}
     </section>
   );
+}
+
+function SyncPreviewCell({ children, kind, loading, secondary = false }: { children: ReactNode; kind: string; loading: boolean; secondary?: boolean }) {
+  // Hidden previous content preserves each cell's geometry while the next page loads.
+  return <td><div className="sync-preview__cell">
+    <div aria-hidden={loading || undefined} className={loading ? "sync-preview__cell-content--loading" : undefined}>{children}</div>
+    {loading && <span aria-hidden="true" className="skeleton-cell sync-preview__cell-skeleton"><span className={`skeleton-block skeleton-block--${kind}`} />{secondary && <span className="skeleton-block skeleton-block--metadata" />}</span>}
+  </div></td>;
 }
 
 function SyncPreviewSkeletonRows() {

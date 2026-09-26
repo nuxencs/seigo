@@ -34,8 +34,8 @@ const activityKinds = new Set<ActivityKind>(["all", "playback", "conflict", "run
 export const peopleRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: "/people",
-  validateSearch: (search: Record<string, unknown>): { variant?: "A" | "B" | "C" | "D" } => ({
-    variant: import.meta.env.DEV && (search.variant === "A" || search.variant === "B" || search.variant === "C" || search.variant === "D") ? search.variant : undefined,
+  validateSearch: (search: Record<string, unknown>): { variant?: "A" | "B" | "C" | "D" | "E" } => ({
+    variant: import.meta.env.DEV && (search.variant === "A" || search.variant === "B" || search.variant === "C" || search.variant === "D" || search.variant === "E") ? search.variant : undefined,
   }),
   component: lazyRouteComponent(() => import("./pages/PeoplePage"), "PeoplePage"),
 });
