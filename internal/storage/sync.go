@@ -70,6 +70,20 @@ func (store *Store) SaveSyncPreview(ctx context.Context, personID, baselineAccou
 }
 
 func (store *Store) SyncPlan(ctx context.Context, planID string) (syncdomain.Plan, error) {
+	plan, err := store.SyncPlanSummary(ctx, planID)
+	if err != nil {
+		return syncdomain.Plan{}, err
+	}
+	// Applying a plan needs every mutation, independent of the preview page.
+	plan.Mutations, err = store.syncMutations(ctx, planID, nil)
+	if err != nil {
+		return syncdomain.Plan{}, err
+	}
+	return plan, nil
+}
+
+// SyncPlanSummary returns plan metadata and its mutation count without loading mutations.
+func (store *Store) SyncPlanSummary(ctx context.Context, planID string) (syncdomain.Plan, error) {
 	query, args, err := store.builder.Select(
 		"sync_plans.id", "sync_plans.person_id", "people.name", "sync_plans.baseline_account_id", "remote_accounts.name",
 		"sync_plans.status", "sync_plans.created_at_unix", "sync_plans.applied_at_unix",
@@ -86,10 +100,27 @@ func (store *Store) SyncPlan(ctx context.Context, planID string) (syncdomain.Pla
 		}
 		return syncdomain.Plan{}, fmt.Errorf("query sync plan: %w", err)
 	}
-	if err := store.attachMutations(ctx, []*syncdomain.Plan{&plan}); err != nil {
-		return syncdomain.Plan{}, err
-	}
 	return plan, nil
+}
+
+func (store *Store) SyncPlanMutations(ctx context.Context, planID string, request syncdomain.MutationPageRequest) (syncdomain.MutationPage, error) {
+	request = request.Normalize()
+	plan, err := store.SyncPlanSummary(ctx, planID)
+	if err != nil {
+		return syncdomain.MutationPage{}, err
+	}
+	page := syncdomain.MutationPage{
+		Mutations:  []syncdomain.Mutation{},
+		Pagination: inventory.Pagination{Offset: request.Offset, Limit: request.Limit, Total: plan.MutationCount},
+	}
+	if request.Offset >= plan.MutationCount {
+		return page, nil
+	}
+	page.Mutations, err = store.syncMutations(ctx, planID, &request)
+	if err != nil {
+		return syncdomain.MutationPage{}, err
+	}
+	return page, nil
 }
 
 func (store *Store) SetPlanStatus(ctx context.Context, planID string, status syncdomain.PlanStatus, at time.Time) error {
@@ -197,47 +228,40 @@ func (store *Store) SyncActivity(ctx context.Context, limit int) (syncdomain.Vie
 	return syncdomain.View{Observations: observations, Conflicts: conflicts}, nil
 }
 
-func (store *Store) attachMutations(ctx context.Context, plans []*syncdomain.Plan) error {
-	if len(plans) == 0 {
-		return nil
-	}
-	planByID := make(map[string]*syncdomain.Plan, len(plans))
-	planIDs := make([]string, 0, len(plans))
-	for _, plan := range plans {
-		planByID[plan.ID] = plan
-		planIDs = append(planIDs, plan.ID)
-		plan.Mutations = []syncdomain.Mutation{}
-	}
-	query, args, err := store.builder.Select(
+func (store *Store) syncMutations(ctx context.Context, planID string, page *syncdomain.MutationPageRequest) ([]syncdomain.Mutation, error) {
+	query := store.builder.Select(
 		"id", "plan_id", "idempotency_key", "canonical_id", "destination_account_item_id",
 		"from_status", "from_position_ms", "to_status", "to_position_ms", "to_duration_ms",
 		"to_last_played_at_unix", "state", "error_message", "applied_at_unix",
-	).From("sync_mutations").Where(sq.Eq{"plan_id": planIDs}).OrderBy("plan_id", "id").ToSql()
-	if err != nil {
-		return fmt.Errorf("build sync mutations query: %w", err)
+	).From("sync_mutations").Where(sq.Eq{"plan_id": planID}).OrderBy("id")
+	if page != nil {
+		query = query.Limit(uint64(page.Limit)).Offset(uint64(page.Offset))
 	}
-	rows, err := store.db.QueryContext(ctx, query, args...)
+	sqlText, args, err := query.ToSql()
 	if err != nil {
-		return fmt.Errorf("query sync mutations: %w", err)
+		return nil, fmt.Errorf("build sync mutations query: %w", err)
 	}
+	rows, err := store.db.QueryContext(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query sync mutations: %w", err)
+	}
+	defer rows.Close()
 	type pendingMutation struct {
-		planID string
 		value  syncdomain.Mutation
 		itemID string
 	}
 	pending := make([]pendingMutation, 0)
 	for rows.Next() {
 		var mutation syncdomain.Mutation
-		var planID, fromStatus, toStatus, state, itemID string
+		var fromStatus, toStatus, state, itemID string
 		var toLastPlayedAt, appliedAt sql.NullInt64
 		if err := rows.Scan(
-			&mutation.ID, &planID, &mutation.IdempotencyKey, &mutation.CanonicalID, &itemID,
+			&mutation.ID, &mutation.PlanID, &mutation.IdempotencyKey, &mutation.CanonicalID, &itemID,
 			&fromStatus, &mutation.From.PositionMS, &toStatus, &mutation.To.PositionMS, &mutation.To.DurationMS,
 			&toLastPlayedAt, &state, &mutation.ErrorMessage, &appliedAt,
 		); err != nil {
-			return fmt.Errorf("scan sync mutation: %w", err)
+			return nil, fmt.Errorf("scan sync mutation: %w", err)
 		}
-		mutation.PlanID = planID
 		mutation.From.Status = providers.PlaybackStatus(fromStatus)
 		mutation.To.Status = providers.PlaybackStatus(toStatus)
 		if toLastPlayedAt.Valid {
@@ -245,17 +269,16 @@ func (store *Store) attachMutations(ctx context.Context, plans []*syncdomain.Pla
 		}
 		mutation.State = syncdomain.MutationState(state)
 		if appliedAt.Valid {
-			value := time.Unix(appliedAt.Int64, 0).UTC()
-			mutation.AppliedAt = &value
+			mutation.AppliedAt = new(time.Unix(appliedAt.Int64, 0).UTC())
 		}
-		pending = append(pending, pendingMutation{planID: planID, value: mutation, itemID: itemID})
+		pending = append(pending, pendingMutation{value: mutation, itemID: itemID})
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return fmt.Errorf("iterate sync mutations: %w", err)
+		return nil, fmt.Errorf("iterate sync mutations: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return fmt.Errorf("close sync mutations: %w", err)
+		return nil, fmt.Errorf("close sync mutations: %w", err)
 	}
 	itemIDs := make([]string, 0, len(pending))
 	for _, entry := range pending {
@@ -263,19 +286,18 @@ func (store *Store) attachMutations(ctx context.Context, plans []*syncdomain.Pla
 	}
 	items, err := store.LookupAccountItems(ctx, inventory.LookupRequest{SourceIDs: itemIDs})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	itemByID := make(map[string]inventory.AccountItem, len(items))
 	for _, item := range items {
 		itemByID[item.ID] = item
 	}
+	mutations := make([]syncdomain.Mutation, 0, len(pending))
 	for _, entry := range pending {
 		entry.value.Destination = itemByID[entry.itemID]
-		if plan := planByID[entry.planID]; plan != nil {
-			plan.Mutations = append(plan.Mutations, entry.value)
-		}
+		mutations = append(mutations, entry.value)
 	}
-	return nil
+	return mutations, nil
 }
 
 func scanSyncPlan(row scanner) (syncdomain.Plan, error) {

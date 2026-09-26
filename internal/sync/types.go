@@ -50,6 +50,30 @@ type Mutation struct {
 	AppliedAt      *time.Time            `json:"applied_at,omitempty"`
 }
 
+const (
+	DefaultMutationPageSize = 50
+	MaximumMutationPageSize = 100
+)
+
+type MutationPageRequest struct {
+	Offset int
+	Limit  int
+}
+
+func (request MutationPageRequest) Normalize() MutationPageRequest {
+	request.Offset = max(0, request.Offset)
+	if request.Limit <= 0 {
+		request.Limit = DefaultMutationPageSize
+	}
+	request.Limit = min(request.Limit, MaximumMutationPageSize)
+	return request
+}
+
+type MutationPage struct {
+	Mutations  []Mutation           `json:"mutations"`
+	Pagination inventory.Pagination `json:"pagination"`
+}
+
 type Observation struct {
 	ID              string             `json:"id"`
 	PersonID        string             `json:"person_id"`

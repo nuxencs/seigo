@@ -25,6 +25,8 @@ var (
 type Repository interface {
 	SaveSyncPreview(context.Context, string, string, Plan, []Observation) error
 	SyncPlan(context.Context, string) (Plan, error)
+	SyncPlanSummary(context.Context, string) (Plan, error)
+	SyncPlanMutations(context.Context, string, MutationPageRequest) (MutationPage, error)
 	SetPlanStatus(context.Context, string, PlanStatus, time.Time) error
 	SetMutationResult(context.Context, string, MutationState, string, time.Time, *Observation) error
 	MarkPersonInitialized(context.Context, string, time.Time) error
@@ -287,8 +289,13 @@ func (service *Service) View(ctx context.Context) (View, error) {
 	return service.repository.SyncView(ctx)
 }
 
+// Plan returns metadata; use PlanMutations to inspect a bounded page of changes.
 func (service *Service) Plan(ctx context.Context, planID string) (Plan, error) {
-	return service.repository.SyncPlan(ctx, planID)
+	return service.repository.SyncPlanSummary(ctx, planID)
+}
+
+func (service *Service) PlanMutations(ctx context.Context, planID string, request MutationPageRequest) (MutationPage, error) {
+	return service.repository.SyncPlanMutations(ctx, planID, request.Normalize())
 }
 
 func (service *Service) OpenConflictCount(ctx context.Context) (int, error) {

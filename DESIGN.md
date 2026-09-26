@@ -169,10 +169,10 @@ The palette uses cool blue-gray neutrals for most of the interface. Semantic col
 
 ### Neutral
 
-- **Sidebar Blue-Gray** (`sidebar`): Desktop sidebar and authentication summary.
+- **Sidebar Blue-Gray** (`sidebar`): Desktop sidebar, shared top bar, and authentication summary.
 - **Sidebar Active** (`sidebar-dark`): The selected desktop navigation item.
 - **Sidebar Text** (`sidebar-text`): Default navigation labels.
-- **White Surface** (`surface`): Panels, controls, table rows, and the top bar.
+- **White Surface** (`surface`): Panels, controls, and table rows.
 - **Muted Surface** (`surface-muted`): Panel footers, subdued rows, and secondary fills.
 - **Page Gray** (`page`): The workspace background.
 - **Divider** (`line`): Panel borders and row separators.
@@ -237,7 +237,7 @@ At 1100px, Overview and Settings become one column, and dense rows simplify. At 
 
 ## Elevation & Depth
 
-The interface uses one low elevation family. Panels and summary strips use thin gray borders with a soft `0 2px 8px` shadow at 5% to 6% opacity. The sticky top bar uses an opaque surface and no shadow. It shares the sidebar brand's 1px bottom border, theme-aware divider color, and fixed height, so the line stays continuous during scrolling and sidebar transitions. Most depth comes from the page-gray background, white panels, muted panel footers, and row dividers. Buttons do not lift or move on hover.
+The interface uses one low elevation family. Panels and summary strips use thin gray borders with a soft `0 2px 8px` shadow at 5% to 6% opacity. The sticky top bar shares the sidebar's opaque background in both themes, with light status text and no shadow. It shares the sidebar brand's 1px bottom border, theme-aware divider color, and fixed height, so the header stays continuous during scrolling and sidebar transitions. Most depth comes from the page-gray background, white panels, muted panel footers, and row dividers. Buttons do not lift or move on hover.
 
 ### Shadow Vocabulary
 
@@ -358,7 +358,9 @@ Open one server management dialog from the server name or Edit action. Put Name,
 
 ### Initial Sync
 
-Choose the Person separately from the transfer direction. Below that selector, show **Copy watch state from** and an arrow to **To linked users**, listing each destination server and account. The Person supplies context and is never an arrow endpoint. Stack source and destinations on mobile. Keep **Preview changes** below the transfer. Changing the Person or starting server clears the visible preview.
+Keep initial-sync setup in one compact desktop row: Person, **Copy from**, **To linked users**, and **Preview changes**. Group source and destinations together, with an arrow only between them. The Person supplies context and is never an arrow endpoint. Stack controls as space decreases. Changing the Person or starting server clears the visible preview.
+
+Load preview changes from the server in pages of 50. Keep the Person, starting server account, total count, and Apply action outside the bounded table scroll area. Keep column headings visible while scrolling and use the shared pagination controls below the table. The Apply action covers the complete plan, including changes on other pages. Do not load or render the full mutation list in the browser.
 
 When the selected Person has fewer than two linked server users, place a compact notice directly below the initial-sync controls. Align the Lucide `UsersRound` icon with the plain instruction **Link at least two server users first.** Add the **Open people** link in the same line. Separate the notice with the panel divider and standard 0.75rem by 0.9rem spacing. Do not use a large empty state or urgent error treatment for this prerequisite.
 

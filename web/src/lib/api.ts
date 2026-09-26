@@ -211,7 +211,11 @@ export type SyncPlan = {
   created_at: string;
   applied_at?: string;
   mutation_count: number;
-  mutations?: SyncMutation[];
+};
+
+export type SyncMutationPage = {
+  mutations: SyncMutation[];
+  pagination: { total: number; limit: number; offset: number };
 };
 
 export type Observation = {
@@ -506,6 +510,10 @@ export const api = {
   syncView: (signal?: AbortSignal) => request<SyncView>("/api/v1/sync", { signal }),
   syncPlan: (planID: string) =>
     request<SyncPlan>(`/api/v1/sync-plans/${encodeURIComponent(planID)}`),
+  syncPlanMutations: (planID: string, offset = 0, signal?: AbortSignal) => {
+    const parameters = new URLSearchParams({ limit: "50", offset: String(offset) });
+    return request<SyncMutationPage>(`/api/v1/sync-plans/${encodeURIComponent(planID)}/mutations?${parameters}`, { signal });
+  },
   previewInitialSync: (personID: string, baselineAccountID: string) =>
     request<SyncPlan>(`/api/v1/people/${encodeURIComponent(personID)}/sync-preview`, {
       method: "POST",

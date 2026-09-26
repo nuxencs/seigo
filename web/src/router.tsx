@@ -31,6 +31,15 @@ export const matchesRoute = createRoute({
 
 const activityKinds = new Set<ActivityKind>(["all", "playback", "conflict", "run"]);
 
+export const peopleRoute = createRoute({
+  getParentRoute: () => authenticatedRoute,
+  path: "/people",
+  validateSearch: (search: Record<string, unknown>): { variant?: "A" | "B" | "C" } => ({
+    variant: import.meta.env.DEV && (search.variant === "A" || search.variant === "B" || search.variant === "C") ? search.variant : undefined,
+  }),
+  component: lazyRouteComponent(() => import("./pages/PeoplePage"), "PeoplePage"),
+});
+
 export const activityRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: "/activity",
@@ -45,7 +54,7 @@ export const activityRoute = createRoute({
 const routes = [
   createRoute({ getParentRoute: () => authenticatedRoute, path: "/", component: lazyRouteComponent(() => import("./pages/OverviewPage"), "OverviewPage") }),
   createRoute({ getParentRoute: () => authenticatedRoute, path: "/connections", component: lazyRouteComponent(() => import("./pages/ConnectionsPage"), "ConnectionsPage") }),
-  createRoute({ getParentRoute: () => authenticatedRoute, path: "/people", component: lazyRouteComponent(() => import("./pages/PeoplePage"), "PeoplePage") }),
+  peopleRoute,
   matchesRoute,
   createRoute({ getParentRoute: () => authenticatedRoute, path: "/sync", component: lazyRouteComponent(() => import("./pages/SyncPage"), "SyncPage") }),
   activityRoute,

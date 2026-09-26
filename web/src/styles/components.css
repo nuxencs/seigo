@@ -54,11 +54,13 @@
   .sidebar__toggle { @apply right-[14px]; }
   .sidebar__button:hover:not(:disabled) { @apply border-transparent bg-[#30414b] text-white; }
   .workspace { @apply min-w-0; }
-  .topbar { @apply sticky top-0 z-5 flex items-center justify-between gap-4 bg-surface px-[1.35rem]; }
+  .topbar { @apply sticky top-0 z-5 flex items-center justify-between gap-4 bg-sidebar px-[1.35rem] text-sidebar-text; }
   .topbar__status { @apply flex min-w-0 items-center gap-[0.55rem] text-[0.8rem]; }
-  .topbar__status strong { @apply whitespace-nowrap; }
-  .topbar__status > span:last-child { @apply overflow-hidden text-ellipsis whitespace-nowrap text-ink-muted; }
+  .topbar__status strong { @apply whitespace-nowrap text-white; }
+  .topbar__status > span:last-child { @apply overflow-hidden text-ellipsis whitespace-nowrap text-[#9eacb4]; }
   .topbar__actions { @apply flex shrink-0 items-center gap-[0.6rem]; }
+  .theme-button { @apply border-[#42515a] bg-transparent text-sidebar-text; }
+  .theme-button:hover:not(:disabled) { @apply border-[#65757e] bg-[#30414b]; }
   .theme-button > span { @apply grid place-items-center; }
   .status-dot { @apply size-[9px] shrink-0 rounded-full bg-healthy shadow-[0_1px_4px_rgb(47_143_91/32%)]; }
   .status-dot--setup, .status-dot--starting, .status-dot--checking { @apply bg-action; }

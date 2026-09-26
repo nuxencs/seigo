@@ -1,0 +1,98 @@
+@layer components {
+  .people-prototype { padding-bottom: 112px; }
+  .people-prototype__context { display: flex; justify-content: space-between; gap: 12px; color: var(--color-ink-muted); font-size: 0.76rem; }
+  .people-prototype__context span span { padding-inline: 6px; }
+  .people-prototype__add { display: flex; align-items: end; gap: 8px; padding: 14px; }
+  .people-prototype__add label { width: min(280px, 100%); }
+  .people-prototype__server { display: flex; align-items: center; gap: 8px; }
+  .people-prototype__state { display: flex; align-items: start; justify-content: space-between; gap: 16px; color: var(--color-ink-muted); font-size: 0.75rem; }
+  .people-prototype__state details { min-width: 0; flex: 1; }
+  .people-prototype__state summary { width: fit-content; cursor: pointer; padding-block: 6px; }
+  .people-prototype__state ul { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
+  .people-prototype__state li strong { display: block; color: var(--color-ink); }
+  .people-prototype__state li span { display: block; margin-top: 2px; }
+  .people-prototype__notice { color: var(--color-ink-muted); font-size: 0.78rem; }
+
+  .people-matrix-prototype { overflow-x: auto; }
+  .people-matrix-prototype table { width: 100%; min-width: 620px; border-collapse: collapse; }
+  .people-matrix-prototype th, .people-matrix-prototype td { padding: 14px 16px; border-bottom: 1px solid var(--color-line); text-align: left; vertical-align: middle; }
+  .people-matrix-prototype thead th { background: var(--color-table-head); font-size: 0.76rem; font-weight: 600; }
+  .people-matrix-prototype tbody th { min-width: 150px; font-size: 0.86rem; }
+  .people-matrix-prototype tbody td { min-width: 160px; }
+  .people-matrix-prototype tbody td:last-child { min-width: 0; width: 50px; }
+  .people-matrix-prototype tbody tr:last-child > * { border-bottom: 0; }
+  .people-matrix-prototype__cell { display: grid; gap: 4px; }
+  .people-matrix-prototype__user { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; }
+  .people-matrix-prototype__user > svg { width: 15px; height: 15px; color: var(--color-healthy); }
+  .people-matrix-prototype__user .icon-button { margin-left: auto; }
+  .people-matrix-prototype__link { display: flex; align-items: center; gap: 6px; width: fit-content; padding: 4px 0; border: 0; background: none; color: var(--color-action-dark); font-size: 0.78rem; cursor: pointer; }
+  .people-matrix-prototype__link svg { width: 14px; height: 14px; }
+  .people-matrix-prototype__picker { display: grid; justify-items: start; gap: 4px; }
+  .people-matrix-prototype footer { border-top: 1px solid var(--color-line); padding: 10px 16px; color: var(--color-ink-muted); font-size: 0.75rem; }
+
+  .people-directory-prototype { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 410px; overflow: hidden; }
+  .people-directory-prototype__list { border-right: 1px solid var(--color-line); background: var(--color-surface-muted); }
+  .people-directory-prototype__search { position: relative; padding: 14px; }
+  .people-directory-prototype__search svg { position: absolute; top: 24px; left: 23px; width: 15px; height: 15px; color: var(--color-ink-muted); }
+  .people-directory-prototype__search input { padding-left: 30px; }
+  .people-directory-prototype__list nav { display: grid; }
+  .people-directory-prototype__list nav button { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; border: 0; border-top: 1px solid var(--color-line); background: transparent; text-align: left; cursor: pointer; }
+  .people-directory-prototype__list nav button[aria-current] { background: var(--color-action-soft); color: var(--color-action-dark); }
+  .people-directory-prototype__list nav button:hover { background: var(--color-control-hover); }
+  .people-directory-prototype__list nav strong { display: block; margin-bottom: 3px; font-size: 0.87rem; }
+  .people-directory-prototype__list nav small { font-size: 0.73rem; }
+  .people-directory-prototype__list nav svg { width: 16px; height: 16px; }
+  .people-directory-prototype__detail { min-width: 0; padding: 24px; }
+  .people-directory-prototype__detail > header { display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-bottom: 28px; }
+  .people-directory-prototype__detail > header h2 { margin-bottom: 8px; font-size: 1.35rem; }
+  .people-directory-prototype__detail > h3 { margin-bottom: 12px; font-size: 0.8rem; color: var(--color-ink-muted); }
+  .people-directory-prototype__servers > section { display: grid; grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.2fr); align-items: start; gap: 16px; padding: 16px 0; border-top: 1px solid var(--color-line); }
+  .people-directory-prototype__servers h4 { margin: 6px 0 0; font-size: 0.84rem; }
+  .people-directory-prototype__servers .provider-dot { margin-top: 6px; }
+  .people-directory-prototype__accounts { display: grid; gap: 8px; }
+  .people-directory-prototype__accounts > div, .people-directory-prototype__accounts > div > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .people-directory-prototype__accounts strong { font-size: 0.84rem; }
+  .people-directory-prototype__accounts p { margin: 6px 0; color: var(--color-ink-muted); font-size: 0.8rem; }
+  .people-directory-prototype__help { margin: 24px 0 0; color: var(--color-ink-muted); font-size: 0.78rem; line-height: 1.65; }
+
+  .people-lanes-prototype { display: grid; gap: 28px; }
+  .people-lanes-prototype__lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); align-items: start; gap: 20px; }
+  .people-lanes-prototype__lane > header { display: flex; align-items: center; gap: 12px; padding: 20px 18px; border-bottom: 1px solid var(--color-line); }
+  .people-lanes-prototype__lane h2 { margin-bottom: 2px; }
+  .people-lanes-prototype__lane small { font-size: 0.75rem; }
+  .people-lanes-prototype__labels { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 8px 18px; background: var(--color-table-head); color: var(--color-ink-muted); font-size: 0.72rem; }
+  .people-lanes-prototype__lane ul { margin: 0; padding: 0; list-style: none; }
+  .people-lanes-prototype__lane li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 16px; padding: 14px 18px; }
+  .people-lanes-prototype__lane li + li { border-top: 1px solid var(--color-line); }
+  .people-lanes-prototype__unassigned { background: var(--color-attention-soft); }
+  .people-lanes-prototype__account strong { display: block; font-size: 0.85rem; overflow-wrap: anywhere; }
+  .people-lanes-prototype__account small { color: var(--color-attention-ink); }
+  .people-lanes-prototype__roster { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; }
+  .people-lanes-prototype__roster header p { margin-top: 6px; color: var(--color-ink-muted); font-size: 0.78rem; line-height: 1.65; }
+  .people-lanes-prototype__roster ul { margin: 0; padding: 0; list-style: none; }
+  .people-lanes-prototype__roster li { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--color-line); }
+  .people-lanes-prototype__roster li > div { flex: 1; }
+  .people-lanes-prototype__roster li strong { display: block; font-size: 0.82rem; }
+  .people-lanes-prototype__roster li small { font-size: 0.74rem; }
+
+  @media (max-width: 1000px) {
+    .people-directory-prototype { grid-template-columns: 210px minmax(0, 1fr); }
+    .people-directory-prototype__detail { padding: 18px; }
+    .people-directory-prototype__servers > section { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  }
+  @media (max-width: 600px) {
+    .people-prototype__context { flex-direction: column; gap: 4px; }
+    .people-prototype__add { flex-wrap: wrap; }
+    .people-prototype__add label { width: 100%; }
+    .people-prototype__state { align-items: start; }
+    .people-prototype__state .button { font-size: 0.68rem; }
+    .people-directory-prototype { grid-template-columns: minmax(0, 1fr); }
+    .people-directory-prototype__list { border-right: 0; border-bottom: 1px solid var(--color-line); }
+    .people-directory-prototype__list nav { display: flex; overflow-x: auto; }
+    .people-directory-prototype__list nav button { min-width: 140px; flex-shrink: 0; padding: 12px 14px; }
+    .people-directory-prototype__list nav button + button { border-left: 1px solid var(--color-line); }
+    .people-directory-prototype__detail > header { margin-bottom: 22px; }
+    .people-directory-prototype__detail > header .button { font-size: 0.7rem; }
+    .people-lanes-prototype__roster { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  }
+}

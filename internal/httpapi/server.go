@@ -103,6 +103,7 @@ func NewServer(dependencies Dependencies, logger zerolog.Logger, cookieSecure bo
 		protected.Post("/api/v1/match-candidates/{id}/approve", server.approveMatchCandidate)
 		protected.Get("/api/v1/sync", server.syncView)
 		protected.Get("/api/v1/sync-plans/{id}", server.getSyncPlan)
+		protected.Get("/api/v1/sync-plans/{id}/mutations", server.getSyncPlanMutations)
 		protected.Post("/api/v1/people/{id}/sync-preview", server.previewInitialSync)
 		protected.Post("/api/v1/sync-plans/{id}/apply", server.applySyncPlan)
 		protected.Post("/api/v1/sync/reconcile", server.reconcilePlayback)

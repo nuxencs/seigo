@@ -26,7 +26,7 @@ Select **Scan and match** on the Matches page. You can leave the page while the 
 
 ## 6. Preview the initial sync
 
-Open Sync. Select the Person and the server account whose current state must seed the other mapped accounts. Review every proposed change. Apply the fixed plan only when it is correct.
+Open Sync. Select the Person and the server account whose current state must seed the other mapped accounts. Select **Preview changes**. The review loads 50 changes at a time. Use the page controls to review the full plan, then apply it only when it is correct. The Apply action covers every change in the plan, including changes on other pages.
 
 The apply operation does not change an item that is active on its destination server. The plan remains failed and retryable until all provider writes succeed and no destination item is active. A retry skips mutations that already succeeded.
 

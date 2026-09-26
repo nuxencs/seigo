@@ -1,18 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, Link2, Plus, RotateCcw, Trash2, Unlink, UserRoundCheck, UsersRound, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { lazy, Suspense, useState, type FormEvent } from "react";
 import { ConfirmationDialog } from "../components/ConfirmationDialog";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { MotionPage } from "../components/MotionPage";
 import { api } from "../lib/api";
 import { useToast } from "../lib/toast-context";
+import { peopleRoute } from "../router";
 import "./people-page.css";
 
 const emptyPeople: NonNullable<Awaited<ReturnType<typeof api.people>>>["people"] = [];
 const emptyAccounts: NonNullable<Awaited<ReturnType<typeof api.availableAccounts>>>["accounts"] = [];
+const PeoplePagePrototype = import.meta.env.DEV ? lazy(() => import("./PeoplePage.prototype").then((module) => ({ default: module.PeoplePagePrototype }))) : null;
 
 export function PeoplePage() {
+  const { variant } = peopleRoute.useSearch();
+  const navigate = peopleRoute.useNavigate();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const [name, setName] = useState("");
@@ -49,6 +53,8 @@ export function PeoplePage() {
     event.preventDefault();
     create.mutate(name);
   }
+
+  if (import.meta.env.DEV && variant && PeoplePagePrototype) return <Suspense fallback={<MotionPage><LoadingSkeleton count={3} label="Loading prototype" /></MotionPage>}><PeoplePagePrototype accounts={accounts} error={error} loading={peopleQuery.isPending || accountsQuery.isPending} onVariantChange={(nextVariant) => { void navigate({ search: { variant: nextVariant }, replace: true }); }} people={people} variant={variant} /></Suspense>;
 
   return (
     <MotionPage>

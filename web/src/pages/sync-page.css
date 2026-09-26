@@ -1,17 +1,21 @@
 @layer components {
+  .initial-sync-panel { container-type: inline-size; padding-bottom: 0; }
+
   .initial-sync-setup {
     display: grid;
+    grid-template-columns: minmax(120px, 0.7fr) minmax(0, 2fr) auto;
+    align-items: end;
     gap: 0.9rem;
     padding: 0.9rem;
   }
 
-  .initial-sync-person { width: min(100%, 360px); }
+  .initial-sync-person { min-width: 0; }
 
   .initial-sync-transfer {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
-    align-items: start;
-    gap: 0.9rem;
+    grid-template-columns: minmax(0, 1fr) 18px minmax(0, 0.85fr);
+    align-items: end;
+    gap: 0.55rem;
   }
 
   .initial-sync-transfer > label { min-width: 0; }
@@ -19,7 +23,7 @@
   .initial-sync-transfer__arrow {
     width: 18px;
     height: 18px;
-    margin-top: calc(0.78rem * 1.45 + 0.3rem + 8.5px);
+    margin-bottom: 8.5px;
     color: var(--color-ink-muted);
   }
 
@@ -32,33 +36,67 @@
   .initial-sync-destinations > span { font-size: 0.78rem; font-weight: 600; }
 
   .initial-sync-destinations ul {
-    display: grid;
+    display: flex;
+    min-height: 35px;
+    align-items: center;
+    flex-wrap: wrap;
+    column-gap: 0.55rem;
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
   .initial-sync-destinations li {
-    display: flex;
-    min-height: 35px;
-    align-items: center;
-    flex-wrap: wrap;
-    column-gap: 0.55rem;
-    padding: 0.3rem 0;
     font-size: 0.8rem;
     overflow-wrap: anywhere;
   }
 
-  .initial-sync-destinations li + li { border-top: 1px solid var(--color-line); }
   .initial-sync-destinations strong { font-weight: 600; }
-  .initial-sync-destinations li span { color: var(--color-ink-muted); }
   .initial-sync-destinations p { margin: 0; padding: 0.55rem 0; color: var(--color-ink-muted); font-size: 0.8rem; }
   .initial-sync-actions { display: flex; justify-content: flex-end; }
+  .initial-sync-note { padding-bottom: 0.75rem; }
 
-  @media (max-width: 820px) {
-    .initial-sync-person { width: 100%; }
+  .sync-preview__heading { align-items: center; }
+  .sync-preview__heading > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .sync-preview__heading p { margin: 0.2rem 0 0; color: var(--color-ink-muted); font-size: 0.78rem; }
+  .sync-preview__actions { display: flex; align-items: center; gap: 0.75rem; }
+  .sync-preview__actions .button { white-space: nowrap; }
+  .sync-preview__notice { margin: 0; padding: 0.55rem 0.9rem; color: var(--color-ink-muted); font-size: 0.78rem; }
+  .sync-preview__error { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 0.9rem; background: var(--color-problem-soft); color: var(--color-problem-ink); }
+
+  .sync-preview__table-scroll {
+    max-height: min(42dvh, 440px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .sync-preview__table-scroll:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+  .sync-preview__table { min-width: 620px; table-layout: fixed; }
+  .sync-preview__table col:nth-child(1) { width: 36%; }
+  .sync-preview__table col:nth-child(2) { width: 22%; }
+  .sync-preview__table col:nth-child(3), .sync-preview__table col:nth-child(4), .sync-preview__table col:nth-child(5) { width: 14%; }
+  .sync-preview__table th { position: sticky; top: 0; z-index: 1; }
+  .sync-preview__table td { overflow-wrap: anywhere; }
+
+  @container (max-width: 720px) {
+    .initial-sync-setup { grid-template-columns: minmax(0, 1fr) auto; }
+    .initial-sync-person { grid-column: 1; }
+    .initial-sync-transfer { grid-column: 1 / -1; grid-row: 2; }
+    .initial-sync-actions { grid-column: 2; grid-row: 1; }
+  }
+
+  @container (max-width: 420px) {
+    .initial-sync-setup { grid-template-columns: minmax(0, 1fr); }
+    .initial-sync-person { grid-column: auto; }
     .initial-sync-transfer { grid-template-columns: minmax(0, 1fr); }
     .initial-sync-transfer__arrow { display: none; }
-    .initial-sync-actions { justify-content: flex-start; }
+    .initial-sync-actions { grid-column: 1; grid-row: 3; justify-content: flex-start; }
+  }
+
+  @media (max-width: 820px) {
+    .sync-preview__heading { flex-wrap: wrap; gap: 0.75rem; }
+    .sync-preview__actions { flex-wrap: wrap; }
+    .sync-preview__table-scroll { max-height: 50dvh; }
   }
 }

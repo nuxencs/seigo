@@ -161,6 +161,7 @@ func (server *Server) previewInitialSync(writer http.ResponseWriter, request *ht
 		}
 		return
 	}
+	plan.Mutations = nil
 	writeJSON(writer, http.StatusCreated, plan)
 }
 
@@ -174,7 +175,31 @@ func (server *Server) applySyncPlan(writer http.ResponseWriter, request *http.Re
 		server.internalError(writer, request, err)
 		return
 	}
+	plan.Mutations = nil
 	writeJSON(writer, http.StatusOK, plan)
+}
+
+func (server *Server) getSyncPlanMutations(writer http.ResponseWriter, request *http.Request) {
+	offset, err := nonNegativeQueryInt(request, "offset", 0)
+	if err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_pagination", err.Error())
+		return
+	}
+	limit, err := nonNegativeQueryInt(request, "limit", syncdomain.DefaultMutationPageSize)
+	if err != nil {
+		writeProblem(writer, http.StatusBadRequest, "invalid_pagination", err.Error())
+		return
+	}
+	page, err := server.sync.PlanMutations(request.Context(), chi.URLParam(request, "id"), syncdomain.MutationPageRequest{Offset: offset, Limit: limit})
+	if err != nil {
+		if errors.Is(err, syncdomain.ErrPlanNotFound) {
+			writeProblem(writer, http.StatusNotFound, "plan_not_found", "The synchronization plan does not exist.")
+			return
+		}
+		server.internalError(writer, request, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, page)
 }
 
 func (server *Server) reconcilePlayback(writer http.ResponseWriter, request *http.Request) {
