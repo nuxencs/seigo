@@ -416,19 +416,19 @@ func (server *Server) listRemoteAccounts(writer http.ResponseWriter, request *ht
 	writeJSON(writer, http.StatusOK, map[string]any{"accounts": accounts})
 }
 
-func (server *Server) updateRemoteAccountAccess(writer http.ResponseWriter, request *http.Request) {
+func (server *Server) updateRemoteAccountSyncDirection(writer http.ResponseWriter, request *http.Request) {
 	var input struct {
-		AccessMode connections.AccessMode `json:"access_mode"`
+		SyncDirection connections.SyncDirection `json:"sync_direction"`
 	}
 	if err := readJSON(request, &input); err != nil {
 		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	account, err := server.connections.SetAccountAccess(request.Context(), chi.URLParam(request, "id"), input.AccessMode)
+	account, err := server.connections.SetAccountSyncDirection(request.Context(), chi.URLParam(request, "id"), input.SyncDirection)
 	if err != nil {
 		switch {
-		case errors.Is(err, connections.ErrAccessModeInvalid):
-			writeProblem(writer, http.StatusBadRequest, "invalid_access_mode", err.Error())
+		case errors.Is(err, connections.ErrSyncDirectionInvalid):
+			writeProblem(writer, http.StatusBadRequest, "invalid_sync_direction", err.Error())
 		case errors.Is(err, storage.ErrNotFound):
 			writeProblem(writer, http.StatusNotFound, "remote_account_not_found", "The remote account does not exist.")
 		default:
@@ -436,7 +436,7 @@ func (server *Server) updateRemoteAccountAccess(writer http.ResponseWriter, requ
 		}
 		return
 	}
-	server.actionEvent(request).Str("account_id", account.ID).Str("access_mode", string(account.AccessMode)).Msg("remote account access updated")
+	server.actionEvent(request).Str("account_id", account.ID).Str("sync_direction", string(account.SyncDirection)).Msg("remote account sync direction updated")
 	writeJSON(writer, http.StatusOK, account)
 }
 

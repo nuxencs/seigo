@@ -112,7 +112,7 @@
     .detail-grid__wide, .detail-comparison .detail-grid__wide { @apply col-span-1; }
     .server-manage-form { @apply grid-cols-1; }
     .server-manage-form > label:nth-of-type(2), .server-manage-form__storage, .server-manage-form__credential { @apply col-start-1; }
-    .account-manage-list li { grid-template-columns: minmax(0, 1fr) 132px; }
+    .account-manage-list li { grid-template-columns: minmax(0, 1fr) 152px; }
     .account-manage-list li > :last-child { grid-column: 1 / -1; }
     .pin-form input { @apply min-w-0 flex-1; }
     .webhook-manage { @apply flex-col items-stretch; }

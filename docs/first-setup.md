@@ -18,11 +18,11 @@ Plex Home users can require a four-digit PIN. Enter or change the PIN beside tha
 
 ## 4. Map People
 
-Create one Person for each human whose state must synchronize. Map that Person's existing remote accounts. A remote account can belong to only one Person.
+Create one Person for each human whose state must synchronize. In that Person's table row, select **Link account**. Search by account or server name, then select an account from the server group. Each linked account appears in a compact label. Its unlink control removes only the local link. A remote account can belong to only one Person, and a Person can have only one account from each server.
 
-Set each account to **Read only** or **Read and write** on People or in the server management dialog. All accounts start as **Read and write**. A read-only account supplies watch state but never receives sync writes. The setting remains after a server refresh. Set all linked accounts to **Read and write** for sync in both directions.
+Set each account's sync direction in the server management dialog. **Send only** supplies watch state but never receives sync writes. **Send and receive** supplies and receives watch state. All accounts start as **Send and receive**, and the setting remains after a server refresh. The People table marks send-only accounts with an outward arrow.
 
-Read-only protects an account from writes. Other accounts can still supply later playback changes. This setting does not make one account the exclusive source of state. If you change a destination to read-only after creating a preview, create a new preview. An older plan cannot write to that account and reports its blocked changes as failed.
+A Person can have several **Send only** accounts. All linked accounts can supply playback changes, and only **Send and receive** accounts receive writes. Sync direction does not give an account priority over other sources. If you change a destination to **Send only** after creating a preview, create a new preview. An older plan cannot write to that account and reports its blocked changes as failed.
 
 ## 5. Review matching
 
@@ -34,7 +34,7 @@ Open Sync. Select the Person and the server account whose current state must see
 
 The apply operation does not change an item that is active on its destination server. The plan remains failed and retryable until all provider writes succeed and no destination item is active. A retry skips mutations that already succeeded.
 
-The starting server is used once. After initialization, no server remains authoritative. The newest explicit action wins.
+The starting server is used once. After initialization, no server remains authoritative. The newest explicit playback change normally wins. If the latest changes from two accounts disagree within two minutes, Seigo opens a conflict for review. Resolve the conflict on Sync to select the state that receiving accounts must use. Send-only accounts remain unchanged.
 
 ## 7. Enable automation
 

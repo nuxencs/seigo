@@ -199,7 +199,7 @@ func (run *propagationRun) propagateDestination(ctx context.Context, winner Obse
 	if err != nil {
 		return propagationFailure(destination, err), nil
 	}
-	if access.account.AccessMode == connections.AccessReadOnly {
+	if access.account.SyncDirection == connections.SendOnly {
 		return report, nil
 	}
 	sessions, err := run.activeSessions(ctx, access.connection.ID, access.connection.Kind)
@@ -220,7 +220,7 @@ func (run *propagationRun) propagateDestination(ctx context.Context, winner Obse
 			PreviousStatus: destination.Playback.Status, Playback: winner.Playback,
 		})
 	})
-	if errors.Is(err, connections.ErrAccountReadOnly) {
+	if errors.Is(err, connections.ErrAccountSendOnly) {
 		return report, nil
 	}
 	appliedAt := run.service.now().UTC()

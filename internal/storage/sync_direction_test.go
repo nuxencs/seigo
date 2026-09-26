@@ -11,7 +11,7 @@ import (
 	"github.com/nuxencs/seigo/internal/providers"
 )
 
-func TestAccessModeMigrationDefaultsExistingAccountsToReadWrite(t *testing.T) {
+func TestSyncDirectionMigrationDefaultsExistingAccountsToSendAndReceive(t *testing.T) {
 	t.Parallel()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "legacy.db"))
 	if err != nil {
@@ -21,23 +21,23 @@ func TestAccessModeMigrationDefaultsExistingAccountsToReadWrite(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), "CREATE TABLE remote_accounts (id TEXT PRIMARY KEY); INSERT INTO remote_accounts (id) VALUES ('existing')"); err != nil {
 		t.Fatal(err)
 	}
-	migration, err := migrationFiles.ReadFile("migrations/sqlite/0018_remote_account_access.sql")
+	migration, err := migrationFiles.ReadFile("migrations/sqlite/0018_remote_account_sync_direction.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(t.Context(), string(migration)); err != nil {
-		t.Fatalf("access migration: %v", err)
+		t.Fatalf("sync direction migration: %v", err)
 	}
-	var mode string
-	if err := db.QueryRowContext(t.Context(), "SELECT access_mode FROM remote_accounts WHERE id = 'existing'").Scan(&mode); err != nil || mode != "read_write" {
-		t.Fatalf("existing account access = %q, error %v", mode, err)
+	var direction string
+	if err := db.QueryRowContext(t.Context(), "SELECT sync_direction FROM remote_accounts WHERE id = 'existing'").Scan(&direction); err != nil || direction != "send_receive" {
+		t.Fatalf("existing account sync direction = %q, error %v", direction, err)
 	}
-	if _, err := db.ExecContext(t.Context(), "UPDATE remote_accounts SET access_mode = 'invalid'"); err == nil {
-		t.Fatal("invalid access mode accepted by database")
+	if _, err := db.ExecContext(t.Context(), "UPDATE remote_accounts SET sync_direction = 'invalid'"); err == nil {
+		t.Fatal("invalid sync direction accepted by database")
 	}
 }
 
-func TestAccountAccessPersistsAcrossDiscoveryAndAppearsInAllViews(t *testing.T) {
+func TestAccountSyncDirectionPersistsAcrossDiscoveryAndAppearsInAllViews(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	store, err := Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "seigo.db"))
@@ -58,27 +58,27 @@ func TestAccountAccessPersistsAcrossDiscoveryAndAppearsInAllViews(t *testing.T) 
 		t.Fatal(err)
 	}
 	account, err := store.RemoteAccount(ctx, "account")
-	if err != nil || account.AccessMode != connections.AccessReadWrite {
-		t.Fatalf("new account access = %q, error %v", account.AccessMode, err)
+	if err != nil || account.SyncDirection != connections.SendAndReceive {
+		t.Fatalf("new account sync direction = %q, error %v", account.SyncDirection, err)
 	}
-	if err := store.UpdateRemoteAccountAccess(ctx, account.ID, connections.AccessReadOnly); err != nil {
+	if err := store.UpdateRemoteAccountSyncDirection(ctx, account.ID, connections.SendOnly); err != nil {
 		t.Fatal(err)
 	}
 	other, err := store.RemoteAccount(ctx, "other-account")
-	if err != nil || other.AccessMode != connections.AccessReadWrite {
-		t.Fatalf("other account on the same server changed access: %q, error %v", other.AccessMode, err)
+	if err != nil || other.SyncDirection != connections.SendAndReceive {
+		t.Fatalf("other account on the same server changed direction: %q, error %v", other.SyncDirection, err)
 	}
 	connection.Accounts[0].Name = "Alex refreshed"
-	connection.Accounts[0].AccessMode = connections.AccessReadWrite
+	connection.Accounts[0].SyncDirection = connections.SendAndReceive
 	if err := store.SaveConnectionSnapshot(ctx, connection); err != nil {
 		t.Fatal(err)
 	}
 	refreshed, err := store.Connection(ctx, connection.ID)
-	if err != nil || len(refreshed.Accounts) != 2 || refreshed.Accounts[0].AccessMode != connections.AccessReadOnly || refreshed.Accounts[0].Name != "Alex refreshed" {
+	if err != nil || len(refreshed.Accounts) != 2 || refreshed.Accounts[0].SyncDirection != connections.SendOnly || refreshed.Accounts[0].Name != "Alex refreshed" {
 		t.Fatalf("refreshed account = %+v, error %v", refreshed.Accounts, err)
 	}
 	available, err := store.ListRemoteAccounts(ctx)
-	if err != nil || len(available) != 2 || available[0].AccessMode != connections.AccessReadOnly {
+	if err != nil || len(available) != 2 || available[0].SyncDirection != connections.SendOnly {
 		t.Fatalf("available accounts = %+v, error %v", available, err)
 	}
 	person := people.Person{ID: "person", Name: "Alex", CreatedAt: now, UpdatedAt: now}
@@ -89,18 +89,18 @@ func TestAccountAccessPersistsAcrossDiscoveryAndAppearsInAllViews(t *testing.T) 
 		t.Fatal(err)
 	}
 	mapped, err := store.ListPeople(ctx)
-	if err != nil || len(mapped) != 1 || len(mapped[0].Mappings) != 1 || mapped[0].Mappings[0].Account.AccessMode != connections.AccessReadOnly {
+	if err != nil || len(mapped) != 1 || len(mapped[0].Mappings) != 1 || mapped[0].Mappings[0].Account.SyncDirection != connections.SendOnly {
 		t.Fatalf("mapped people = %+v, error %v", mapped, err)
 	}
 	states, err := store.ListAccountLinkStates(ctx)
-	if err != nil || len(states) != 2 || states[0].Account.AccessMode != connections.AccessReadOnly {
+	if err != nil || len(states) != 2 || states[0].Account.SyncDirection != connections.SendOnly {
 		t.Fatalf("account link states = %+v, error %v", states, err)
 	}
-	if err := store.UpdateRemoteAccountAccess(ctx, account.ID, connections.AccessReadWrite); err != nil {
+	if err := store.UpdateRemoteAccountSyncDirection(ctx, account.ID, connections.SendAndReceive); err != nil {
 		t.Fatal(err)
 	}
 	account, err = store.RemoteAccount(ctx, account.ID)
-	if err != nil || account.AccessMode != connections.AccessReadWrite {
-		t.Fatalf("restored account access = %q, error %v", account.AccessMode, err)
+	if err != nil || account.SyncDirection != connections.SendAndReceive {
+		t.Fatalf("restored account sync direction = %q, error %v", account.SyncDirection, err)
 	}
 }

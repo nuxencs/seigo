@@ -20,19 +20,19 @@ var (
 	ErrCredentialAlreadyProvisioned = errors.New("remote account credential is already ready")
 	ErrLibraryNotFound              = errors.New("library not found")
 	ErrLibraryUnsupported           = errors.New("library is not supported")
-	ErrAccessModeInvalid            = errors.New("access_mode must be read_only or read_write")
-	ErrAccountReadOnly              = errors.New("the destination account is read-only; create a new preview or enable read/write access")
+	ErrSyncDirectionInvalid         = errors.New("sync_direction must be send_only or send_receive")
+	ErrAccountSendOnly              = errors.New("the destination account is send-only; create a new preview or select Send and receive")
 )
 
-type AccessMode string
+type SyncDirection string
 
 const (
-	AccessReadOnly  AccessMode = "read_only"
-	AccessReadWrite AccessMode = "read_write"
+	SendOnly       SyncDirection = "send_only"
+	SendAndReceive SyncDirection = "send_receive"
 )
 
-func (mode AccessMode) Valid() bool {
-	return mode == AccessReadOnly || mode == AccessReadWrite
+func (direction SyncDirection) Valid() bool {
+	return direction == SendOnly || direction == SendAndReceive
 }
 
 type Connection struct {
@@ -64,7 +64,7 @@ type RemoteAccount struct {
 	IsAdministrator bool                      `json:"is_administrator"`
 	IsDisabled      bool                      `json:"is_disabled"`
 	CredentialState providers.CredentialState `json:"credential_state"`
-	AccessMode      AccessMode                `json:"access_mode"`
+	SyncDirection   SyncDirection             `json:"sync_direction"`
 	EncryptedToken  []byte                    `json:"-"`
 	LastSeenAt      time.Time                 `json:"last_seen_at"`
 }
@@ -101,16 +101,16 @@ type Repository interface {
 	DeleteConnection(context.Context, string) error
 	RemoteAccount(context.Context, string) (RemoteAccount, error)
 	UpdateRemoteAccountCredential(context.Context, string, providers.CredentialState, []byte) error
-	UpdateRemoteAccountAccess(context.Context, string, AccessMode) error
+	UpdateRemoteAccountSyncDirection(context.Context, string, SyncDirection) error
 	UpdateLibraryEnabled(context.Context, string, string, bool) error
 }
 
 type Service struct {
-	repository Repository
-	providers  *providers.Registry
-	secrets    *secrets.Manager
-	now        func() time.Time
-	accessMu   sync.RWMutex
+	repository  Repository
+	providers   *providers.Registry
+	secrets     *secrets.Manager
+	now         func() time.Time
+	directionMu sync.RWMutex
 }
 
 func NewService(repository Repository, registry *providers.Registry, secretManager *secrets.Manager) *Service {
@@ -222,29 +222,29 @@ func (service *Service) Delete(ctx context.Context, connectionID string) error {
 	return service.repository.DeleteConnection(ctx, connectionID)
 }
 
-func (service *Service) SetAccountAccess(ctx context.Context, accountID string, mode AccessMode) (RemoteAccount, error) {
-	if !mode.Valid() {
-		return RemoteAccount{}, ErrAccessModeInvalid
+func (service *Service) SetAccountSyncDirection(ctx context.Context, accountID string, direction SyncDirection) (RemoteAccount, error) {
+	if !direction.Valid() {
+		return RemoteAccount{}, ErrSyncDirectionInvalid
 	}
-	// Complete existing provider writes before confirming a permission change.
-	service.accessMu.Lock()
-	defer service.accessMu.Unlock()
-	if err := service.repository.UpdateRemoteAccountAccess(ctx, accountID, mode); err != nil {
+	// Complete existing provider writes before confirming a sync direction change.
+	service.directionMu.Lock()
+	defer service.directionMu.Unlock()
+	if err := service.repository.UpdateRemoteAccountSyncDirection(ctx, accountID, direction); err != nil {
 		return RemoteAccount{}, err
 	}
 	return service.repository.RemoteAccount(ctx, accountID)
 }
 
-// WritePlaybackState checks current account permissions, including when callers cache credentials.
+// WritePlaybackState checks the current sync direction, including when callers cache credentials.
 func (service *Service) WritePlaybackState(ctx context.Context, accountID string, request providers.StateWriteRequest) error {
-	service.accessMu.RLock()
-	defer service.accessMu.RUnlock()
+	service.directionMu.RLock()
+	defer service.directionMu.RUnlock()
 	account, err := service.repository.RemoteAccount(ctx, accountID)
 	if err != nil {
 		return err
 	}
-	if account.AccessMode != AccessReadWrite {
-		return ErrAccountReadOnly
+	if account.SyncDirection != SendAndReceive {
+		return ErrAccountSendOnly
 	}
 	writer, err := service.providers.StateWriter(account.ProviderKind)
 	if err != nil {
@@ -422,7 +422,7 @@ func (service *Service) buildSnapshot(ctx context.Context, connection Connection
 			IsAdministrator: account.IsAdministrator,
 			IsDisabled:      account.IsDisabled,
 			CredentialState: account.CredentialState,
-			AccessMode:      AccessReadWrite,
+			SyncDirection:   SendAndReceive,
 			LastSeenAt:      now,
 		}
 		if account.Token != "" {

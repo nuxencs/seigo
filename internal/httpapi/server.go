@@ -88,7 +88,7 @@ func NewServer(dependencies Dependencies, logger zerolog.Logger, cookieSecure bo
 		protected.Post("/api/v1/connections/{id}/refresh", server.refreshConnection)
 		protected.Delete("/api/v1/connections/{id}", server.deleteConnection)
 		protected.Post("/api/v1/remote-accounts/{id}/credential", server.provisionRemoteAccountCredential)
-		protected.Put("/api/v1/remote-accounts/{id}/access", server.updateRemoteAccountAccess)
+		protected.Put("/api/v1/remote-accounts/{id}/sync-direction", server.updateRemoteAccountSyncDirection)
 		protected.Get("/api/v1/remote-accounts", server.listRemoteAccounts)
 		protected.Get("/api/v1/people", server.listPeople)
 		protected.Post("/api/v1/people", server.createPerson)

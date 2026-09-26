@@ -22,6 +22,18 @@ A local playback identity that owns at most one linked remote account on each co
 **Remote account**:
 A user account discovered on one media-server connection. A remote account can link to at most one Person.
 
+**Sync direction**:
+How a remote account sends and receives playback state. It does not give the account priority over other sources.
+_Avoid_: Access mode, read/write access
+
+**Send only**:
+A sync direction that supplies playback state but receives no sync writes. Several linked accounts can use this direction.
+_Avoid_: Read only, authoritative source
+
+**Send and receive**:
+A sync direction that supplies and receives playback state. This is the default for remote accounts.
+_Avoid_: Read and write
+
 **Match decision**:
 A global decision that two server items represent the same media. It is independent of account visibility and playback state.
 

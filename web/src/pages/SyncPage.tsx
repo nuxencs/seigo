@@ -35,7 +35,7 @@ export function SyncPage() {
   }, [people]);
 
   const selectedPerson = useMemo(() => people.find((person) => person.id === personID), [people, personID]);
-  const destinationMappings = selectedPerson?.mappings.filter((mapping) => mapping.account.id !== startingAccountID && mapping.account.access_mode !== "read_only") ?? [];
+  const destinationMappings = selectedPerson?.mappings.filter((mapping) => mapping.account.id !== startingAccountID && mapping.account.sync_direction !== "send_only") ?? [];
   const refresh = async () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["sync"] }),
     queryClient.invalidateQueries({ queryKey: ["people"] }),

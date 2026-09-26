@@ -90,9 +90,9 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 	if baselineName == "" {
 		return Plan{}, ErrBaselineInvalid
 	}
-	writableAccounts := make(map[string]bool, len(selected.Mappings))
+	receivingAccounts := make(map[string]bool, len(selected.Mappings))
 	for _, mapping := range selected.Mappings {
-		writableAccounts[mapping.Account.ID] = mapping.Account.AccessMode == connections.AccessReadWrite
+		receivingAccounts[mapping.Account.ID] = mapping.Account.SyncDirection == connections.SendAndReceive
 	}
 
 	view, err := service.inventory.View(ctx)
@@ -130,7 +130,7 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 			continue
 		}
 		for _, destination := range items {
-			if destination.RemoteAccountID == baselineAccountID || !writableAccounts[destination.RemoteAccountID] ||
+			if destination.RemoteAccountID == baselineAccountID || !receivingAccounts[destination.RemoteAccountID] ||
 				(destination.MatchStatus != inventory.MatchAutomatic && destination.MatchStatus != inventory.MatchManual) ||
 				playbackEqual(baseline.Playback, destination.Playback) {
 				continue
@@ -258,8 +258,8 @@ type mutationApplyResult struct {
 
 func (run *propagationRun) applyMutation(ctx context.Context, plan Plan, mutation Mutation) mutationApplyResult {
 	access, err := run.inventoryAccess(ctx, mutation.Destination.RemoteAccountID)
-	if err == nil && access.account.AccessMode == connections.AccessReadOnly {
-		err = connections.ErrAccountReadOnly
+	if err == nil && access.account.SyncDirection == connections.SendOnly {
+		err = connections.ErrAccountSendOnly
 	}
 	if err == nil {
 		var sessions []providers.ActiveSession

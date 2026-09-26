@@ -75,7 +75,7 @@ func (store *Store) ListPeople(ctx context.Context) ([]people.Person, error) {
 		"account_mappings.id", "account_mappings.person_id", "account_mappings.created_at_unix",
 		"remote_accounts.id", "remote_accounts.connection_id", "connections.name", "connections.kind",
 		"remote_accounts.remote_id", "remote_accounts.name", "remote_accounts.is_administrator",
-		"remote_accounts.is_disabled", "remote_accounts.credential_state", "remote_accounts.last_seen_at_unix", "remote_accounts.access_mode",
+		"remote_accounts.is_disabled", "remote_accounts.credential_state", "remote_accounts.last_seen_at_unix", "remote_accounts.sync_direction",
 	).From("account_mappings").
 		Join("remote_accounts ON remote_accounts.id = account_mappings.remote_account_id").
 		Join("connections ON connections.id = remote_accounts.connection_id").
@@ -96,7 +96,7 @@ func (store *Store) ListPeople(ctx context.Context) ([]people.Person, error) {
 			&mapping.ID, &mapping.PersonID, &mappingCreatedAt,
 			&mapping.Account.ID, &mapping.Account.ConnectionID, &mapping.Account.ConnectionName, &kind,
 			&mapping.Account.RemoteID, &mapping.Account.Name, &mapping.Account.IsAdministrator,
-			&mapping.Account.IsDisabled, &credentialState, &lastSeenAt, &mapping.Account.AccessMode,
+			&mapping.Account.IsDisabled, &credentialState, &lastSeenAt, &mapping.Account.SyncDirection,
 		); err != nil {
 			return nil, fmt.Errorf("scan mapping: %w", err)
 		}
@@ -190,7 +190,7 @@ func (store *Store) ListAccountLinkStates(ctx context.Context) ([]people.Account
 		if err := rows.Scan(
 			&state.Account.ID, &state.Account.ConnectionID, &state.Account.ConnectionName, &kind,
 			&state.Account.RemoteID, &state.Account.Name, &state.Account.IsAdministrator,
-			&state.Account.IsDisabled, &credentialState, &encryptedToken, &lastSeenAt, &state.Account.AccessMode,
+			&state.Account.IsDisabled, &credentialState, &encryptedToken, &lastSeenAt, &state.Account.SyncDirection,
 			&state.PersonID, &state.PersonName,
 		); err != nil {
 			return nil, fmt.Errorf("scan account link state: %w", err)
@@ -409,7 +409,7 @@ func (store *Store) remoteAccountSelect() sq.SelectBuilder {
 		"remote_accounts.id", "remote_accounts.connection_id", "connections.name", "connections.kind",
 		"remote_accounts.remote_id", "remote_accounts.name", "remote_accounts.is_administrator",
 		"remote_accounts.is_disabled", "remote_accounts.credential_state", "remote_accounts.encrypted_token",
-		"remote_accounts.last_seen_at_unix", "remote_accounts.access_mode",
+		"remote_accounts.last_seen_at_unix", "remote_accounts.sync_direction",
 	).From("remote_accounts").Join("connections ON connections.id = remote_accounts.connection_id")
 }
 
@@ -421,7 +421,7 @@ func scanRemoteAccount(row scanner) (connections.RemoteAccount, error) {
 	err := row.Scan(
 		&account.ID, &account.ConnectionID, &account.ConnectionName, &kind,
 		&account.RemoteID, &account.Name, &account.IsAdministrator,
-		&account.IsDisabled, &credentialState, &encryptedToken, &lastSeenAt, &account.AccessMode,
+		&account.IsDisabled, &credentialState, &encryptedToken, &lastSeenAt, &account.SyncDirection,
 	)
 	if err != nil {
 		return connections.RemoteAccount{}, err
