@@ -1,3 +1,4 @@
+import { StatusLabel } from "../components/StatusLabel";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
 import { useNavigate } from "@tanstack/react-router";
@@ -37,7 +38,7 @@ export function ActivityPage() {
       cell: (cell) => <div className="table-primary"><button className="detail-trigger detail-trigger--strong" onClick={() => setSelectedActivity(cell.row.original)} type="button">{cell.getValue()}</button><small>{cell.row.original.detail}</small></div>,
     }),
     columnHelper.accessor("kind", { header: "Type", cell: (cell) => plainActivityKind(cell.getValue()) }),
-    columnHelper.accessor("state", { header: "Status", cell: (cell) => <span className={`state-tag state-tag--${cell.getValue()}`}>{plainActivityState(cell.getValue())}</span> }),
+    columnHelper.accessor("state", { header: "Status", cell: (cell) => <StatusLabel state={cell.getValue()}>{plainActivityState(cell.getValue())}</StatusLabel> }),
     columnHelper.accessor("at", { header: "Time", cell: (cell) => <time dateTime={cell.getValue()}>{new Date(cell.getValue()).toLocaleString()}</time> }),
   ]), []);
   const table = useTable({ features, columns, data: page.activity });

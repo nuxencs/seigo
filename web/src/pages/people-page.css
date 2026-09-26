@@ -7,33 +7,14 @@
   .people-table td:nth-last-child(2) { width: 126px; }
   .people-table td:last-child { width: 58px; }
   .people-table tbody tr:last-child > * { border-bottom: 0; }
-  .people-table .state-tag { border-radius: var(--radius-control); }
   .people-table__accounts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-  .people-table__account { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 32px; padding-right: 11px; border: 1px solid var(--color-line); border-radius: var(--radius-control); background: var(--color-surface-muted); }
-  .people-table__account > button { display: grid; place-items: center; align-self: stretch; flex-shrink: 0; width: 32px; min-height: 30px; padding: 0; border: 0; border-radius: var(--radius-control) 0 0 var(--radius-control); background: transparent; color: var(--color-ink-muted); cursor: pointer; }
-  .people-table__account > button:hover { background: var(--color-problem-soft); color: var(--color-problem-ink); }
-  .people-table__account > button svg { width: 14px; height: 14px; }
-  .people-table__label { min-width: 0; padding-block: 4px; font-size: 0.74rem; overflow-wrap: anywhere; }
-  .people-table__label > span { color: var(--color-ink-muted); }
-  .people-table__label strong { font-weight: 550; }
-  .people-table__account--proposed { column-gap: 0; border-style: dashed; border-color: var(--color-action); background: transparent; }
-  .people-table__account--hidden { border-color: var(--color-line-strong); }
-  .people-table__account > .people-table__accept { color: var(--color-action-dark); }
-  .people-table__account > .people-table__accept:hover { background: var(--color-action-soft); color: var(--color-action-dark); }
-  .people-table__account > .people-table__dismiss { border-radius: 0; }
-  .people-table__suggested-accounts { margin-left: 7px; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 14px; min-width: 0; }
+  .people-table__suggested-accounts { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 14px; min-width: 0; }
   .people-table__suggested-account { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
   .people-table__count { margin-left: 5px; color: var(--color-ink-muted); font-size: 0.78rem; font-weight: 400; }
   .people-table__proposed-person { background: var(--color-surface-muted); }
   .people-table__proposed-name { display: block; width: 100%; min-width: 0; height: 32px; min-height: 32px; padding: 5px 7px; font-size: 0.8rem; }
   .people-table__proposed-name[aria-invalid="true"] { border-color: var(--color-problem); }
   .people-table__name-error { margin: 5px 0 0; color: var(--color-problem-ink); font-size: 0.7rem; font-weight: 400; }
-  .people-table__direction { display: inline-flex; align-items: center; color: var(--color-ink-muted); }
-  .people-table__direction svg { width: 13px; height: 13px; }
-  .people-table__pin { color: var(--color-attention-ink); font-size: 0.68rem; }
-  .people-table__link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 11px; border: 1px dashed var(--color-line-strong); border-radius: var(--radius-control); background: transparent; color: var(--color-action-dark); font-size: 0.74rem; white-space: nowrap; cursor: pointer; }
-  .people-table__link:hover, .people-table__link[aria-expanded="true"] { border-color: var(--color-action); background: var(--color-action-soft); }
-  .people-table__link svg { width: 14px; height: 14px; }
 
   .people-table__picker { position: fixed; inset: auto; width: min(328px, calc(100vw - 24px)); margin: 0; padding: 0; border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-ink); box-shadow: var(--shadow-panel); overflow: hidden; }
   .people-table__picker:popover-open { display: flex; flex-direction: column; }
@@ -51,24 +32,16 @@
   .people-table__picker footer { flex-shrink: 0; padding: 9px 12px; border-top: 1px solid var(--color-line); background: var(--color-surface-muted); color: var(--color-ink-muted); font-size: 0.68rem; }
   .people-table__error { margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--color-problem-border); background: var(--color-problem-soft); color: var(--color-problem-ink); font-size: 0.76rem; }
   .people-table__options button small { display: block; margin-top: 2px; color: var(--color-attention-ink); font-size: 0.68rem; }
-  .people-table__account > button, .people-table__link, .people-table__options button { transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease; }
-  .people-table__account > button:disabled, .people-table__link:disabled, .people-table__options button:disabled { cursor: not-allowed; opacity: 0.58; }
-  .people-table__account > button:active:not(:disabled), .people-table__link:active:not(:disabled) { transform: scale(0.97); }
-  .people-table__account { animation: people-account-enter 180ms var(--ease-out-seigo); }
+  .people-table__options button { transition: background-color 140ms ease, color 140ms ease; }
   .people-table__picker:popover-open { animation: people-picker-enter 160ms var(--ease-out-seigo); }
 
-  @keyframes people-account-enter {
-    from { opacity: 0; transform: translateY(2px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
   @keyframes people-picker-enter {
     from { opacity: 0; transform: translateY(4px); }
     to { opacity: 1; transform: translateY(0); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .people-table__account, .people-table__picker:popover-open { animation: none; }
-    .people-table__account > button, .people-table__link, .people-table__options button { transition: none; }
-    .people-table__account > button:active:not(:disabled), .people-table__link:active:not(:disabled) { transform: none; }
+    .people-table__picker:popover-open { animation: none; }
+    .people-table__options button { transition: none; }
   }
 
   @container (max-width: 640px) {

@@ -6,6 +6,8 @@ import { groupAccountLinkSuggestions } from "../lib/account-link-suggestions";
 import { AccountChip } from "./AccountChip";
 import { AccountPicker } from "./AccountPicker";
 import { ProposedPersonRow, SuggestedAccountLinks, type PeopleSuggestionControls } from "./PeopleSuggestions";
+import { Pill } from "./Pill";
+import { PillAction } from "./ActionPill";
 import { WorkingIcon } from "./WorkingIcon";
 
 type PeopleTableProps = {
@@ -36,12 +38,12 @@ function PersonRow({ person, people, accounts, busy = false, unlinkingID, sugges
     <th scope="row">{person.name}</th>
     <td><div aria-label={`Linked accounts for ${person.name}`} className="people-table__accounts">
       {person.mappings.map(({ id, account }) => <AccountChip account={account} key={id}>
-        <button aria-label={`Unlink ${account.name} on ${account.connection_name} from ${person.name}`} disabled={busy} onClick={async (event) => { const hadFocus = document.activeElement === event.currentTarget; try { await onUnlink(person.id, id); if (hadFocus) requestAnimationFrame(() => linkTrigger.current?.focus({ preventScroll: true })); } catch { /* The page keeps mutation errors visible in its toast. */ } }} title={`Unlink ${account.name}`} type="button">{unlinkingID === id ? <WorkingIcon active /> : <Unlink aria-hidden="true" />}</button>
+        <PillAction tone="danger" aria-label={`Unlink ${account.name} on ${account.connection_name} from ${person.name}`} disabled={busy} onClick={async (event) => { const hadFocus = document.activeElement === event.currentTarget; try { await onUnlink(person.id, id); if (hadFocus) requestAnimationFrame(() => linkTrigger.current?.focus({ preventScroll: true })); } catch { /* The page keeps mutation errors visible in its toast. */ } }} title={`Unlink ${account.name}`} type="button">{unlinkingID === id ? <WorkingIcon active /> : <Unlink aria-hidden="true" />}</PillAction>
       </AccountChip>)}
       {suggestions?.items.map((suggestion) => <SuggestedAccountLinks busy={busy} controls={suggestions} key={suggestion.fingerprint} suggestion={suggestion} />)}
       <AccountPicker busy={busy} groups={(query) => accountLinkGroups(people, accounts, person, query)} onLink={(accountID) => onLink(person.id, accountID)} personName={person.name} triggerRef={linkTrigger} />
     </div></td>
-    <td><span className={`state-tag ${person.initialized_at ? "state-tag--good" : "state-tag--warning"}`} title={person.initialized_at ? "Automatic sync active" : "Initial sync not complete"}>{person.initialized_at ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}{person.initialized_at ? "Sync active" : "Setup needed"}</span></td>
+    <td><Pill tone={person.initialized_at ? "success" : "warning"} title={person.initialized_at ? "Automatic sync active" : "Initial sync not complete"}>{person.initialized_at ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}{person.initialized_at ? "Sync active" : "Setup needed"}</Pill></td>
     <td><button aria-label={`Remove ${person.name}`} className="icon-button icon-button--danger" disabled={busy} onClick={() => onRemove(person.id)} title={`Remove ${person.name}`} type="button"><Trash2 aria-hidden="true" /></button></td>
   </tr>;
 }

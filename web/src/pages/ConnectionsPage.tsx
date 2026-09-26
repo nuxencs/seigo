@@ -1,14 +1,15 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { m } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { ConnectionDetailDialog } from "../components/ConnectionDetailDialog";
 import { DetailDialog } from "../components/DetailDialog";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { MotionPage } from "../components/MotionPage";
+import { Pill } from "../components/Pill";
 import { StatefulButton } from "../components/StatefulButton";
 import { WorkingIcon } from "../components/WorkingIcon";
-import { api, type AutomationView, type Connection, type ProviderKind } from "../lib/api";
+import { api, type AutomationView, type Connection, type ProviderKind, type SyncDirection } from "../lib/api";
 import { type ConnectionsCache, withLibraryEnabled } from "../lib/connection-cache";
 import { refreshAfterMatchConfigurationChange } from "../lib/inventory-cache";
 import { useToast } from "../lib/toast-context";
@@ -27,6 +28,7 @@ export function ConnectionsPage() {
   const [name, setName] = useState("Plex");
   const [baseURL, setBaseURL] = useState("");
   const [token, setToken] = useState("");
+  const [syncDirection, setSyncDirection] = useState<SyncDirection>("send_receive");
   const [pendingDelete, setPendingDelete] = useState("");
   const [selectedConnectionID, setSelectedConnectionID] = useState("");
 
@@ -56,6 +58,7 @@ export function ConnectionsPage() {
       updateConnection(connection);
       setToken("");
       setBaseURL("");
+      setSyncDirection("send_receive");
       setShowForm(false);
       pushToast(`${connection.name} connected. ${connection.accounts.length} users and ${connection.libraries.length} libraries found.`);
     },
@@ -145,7 +148,7 @@ export function ConnectionsPage() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    create.mutate({ kind, name, base_url: baseURL, token });
+    create.mutate({ kind, name, base_url: baseURL, token, sync_direction: syncDirection });
   }
 
   async function copyWebhook() {
@@ -173,6 +176,7 @@ export function ConnectionsPage() {
             <label><span>Name</span><input maxLength={80} minLength={2} onChange={(event) => setName(event.target.value)} required value={name} /></label>
             <label><span>URL</span><input onChange={(event) => setBaseURL(event.target.value)} placeholder={providerDefaults[kind].url} required type="url" value={baseURL} /></label>
             <label><span>{providerDefaults[kind].credential}</span><input autoComplete="off" maxLength={4096} onChange={(event) => setToken(event.target.value)} required type="password" value={token} /><small>Encrypted before it is stored.</small></label>
+            <label className="server-create-direction"><span className="sr-only">Sync direction</span><select aria-describedby="new-server-direction-help" disabled={create.isPending} onChange={(event) => setSyncDirection(event.target.value as SyncDirection)} value={syncDirection}><option value="send_receive">Send and receive</option><option value="send_only">Send only</option></select><small id="new-server-direction-help">Send only supplies watch state and receives no changes. Accounts follow this default unless overridden.</small></label>
             <div className="form-actions gap-2"><button className="button" onClick={() => setShowForm(false)} type="button">Cancel</button><StatefulButton active={create.isPending} activeContent={<><WorkingIcon active /> Testing...</>} className="button button--primary" disabled={create.isPending} idleContent="Test and add" type="submit" /></div>
           </form>
         </DetailDialog>
@@ -183,12 +187,14 @@ export function ConnectionsPage() {
             <div className="empty-panel"><Server aria-hidden="true" /><div><h2>No servers connected</h2><p>Add a server to start.</p></div></div>
           ) : (
             <div className="server-list">
-              {connections.map((connection) => (
+              {connections.map((connection) => {
+                const overrides = connection.accounts.filter((account) => account.sync_direction_override != null).length;
+                return (
                 <m.article className="server-row" key={connection.id}>
                   <span className={`provider-icon provider-icon--${connection.kind}`}>{connection.kind.slice(0, 1).toUpperCase()}</span>
                   <div className="server-row__name"><h3><button className="detail-trigger detail-trigger--heading" onClick={() => setSelectedConnectionID(connection.id)} type="button">{connection.name}</button></h3><p>{connection.server_name} {connection.server_version}</p><code>{connection.base_url}</code></div>
                   <dl>
-                    <div><dt>Status</dt><dd><span className="state-tag state-tag--good"><Check aria-hidden="true" /> Available</span></dd></div>
+                    <div><dt>Sync direction</dt><dd className="server-row__direction"><Pill tone={connection.sync_direction === "send_only" ? "info" : "neutral"}>{connection.sync_direction === "send_only" ? "Send only" : "Send and receive"}</Pill>{overrides > 0 && <small>{overrides} account {overrides === 1 ? "override" : "overrides"}</small>}</dd></div>
                     <div><dt>Users</dt><dd>{connection.accounts.length}</dd></div>
                     <div><dt>Libraries</dt><dd>{connection.libraries.filter((library) => library.enabled).length} of {connection.libraries.filter((library) => library.supported).length}</dd></div>
                   </dl>
@@ -198,7 +204,8 @@ export function ConnectionsPage() {
                     {pendingDelete === connection.id ? <span className="confirm-actions"><button className="button button--danger button--compact" disabled={busy} onClick={() => remove.mutate(connection.id)} type="button">Remove</button><button className="button button--compact" onClick={() => setPendingDelete("")} type="button">Cancel</button></span> : <button aria-label={`Remove ${connection.name}`} className="icon-button icon-button--compact icon-button--danger" onClick={() => setPendingDelete(connection.id)} title={`Remove ${connection.name}`} type="button"><Trash2 aria-hidden="true" /></button>}
                   </div>
                 </m.article>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

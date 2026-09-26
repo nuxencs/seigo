@@ -1,0 +1,14 @@
+@layer components {
+  .toggle { display: inline-flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; cursor: pointer; font-size: 0.78rem; font-weight: 400; }
+  .toggle__label { min-width: 0; }
+  .toggle input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+  .toggle__control { position: relative; display: inline-flex; width: 32px; height: 18px; flex-shrink: 0; border: 1px solid var(--color-line-strong); border-radius: 9px; background: var(--color-input-addon); transition: background-color 150ms var(--ease-out-seigo), border-color 150ms var(--ease-out-seigo); }
+  .toggle__control::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--color-ink-muted); transition: transform 150ms var(--ease-out-seigo), background-color 150ms var(--ease-out-seigo); }
+  .toggle input:checked + .toggle__control { border-color: var(--color-action); background: var(--color-action); }
+  .toggle input:checked + .toggle__control::after { transform: translateX(14px); background: white; }
+  .toggle input:focus-visible + .toggle__control { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+  .toggle:has(input:disabled) { cursor: not-allowed; }
+  .toggle input:disabled + .toggle__control { opacity: 0.58; }
+  .toggle--label-hidden { flex-shrink: 0; }
+  @media (prefers-reduced-motion: reduce) { .toggle__control, .toggle__control::after { transition: none; } }
+}

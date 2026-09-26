@@ -22,8 +22,6 @@ colors:
   red: "#b0443b"
   red-soft: "#fbecea"
   focus-ring: "#0f6fae"
-  tag-neutral: "#e9edf0"
-  tag-neutral-text: "#4f606a"
   provider-plex: "#d89b17"
   provider-jellyfin: "#7654b9"
   provider-emby: "#38a058"
@@ -55,7 +53,6 @@ typography:
 rounded:
   square: "0"
   control: "3px"
-  pill: "11px"
   round: "50%"
 spacing:
   xxs: "0.3rem"
@@ -108,12 +105,12 @@ components:
     typography: "{typography.body}"
     rounded: "{rounded.square}"
     height: "42px"
-  state-tag:
-    backgroundColor: "{colors.tag-neutral}"
-    textColor: "{colors.tag-neutral-text}"
+  pill:
+    backgroundColor: "{colors.surface-muted}"
+    textColor: "{colors.text}"
     typography: "{typography.label}"
-    rounded: "{rounded.pill}"
-    padding: "0.14rem 0.5rem"
+    rounded: "{rounded.control}"
+    padding: "2px 7px"
     height: "22px"
   panel:
     backgroundColor: "{colors.surface}"
@@ -180,8 +177,6 @@ The palette uses cool blue-gray neutrals for most of the interface. Semantic col
 - **Primary Text** (`text`): Headings, values, and normal content.
 - **Muted Text** (`text-muted`): Descriptions, metadata, helper text, and timestamps.
 - **Focus Blue** (`focus-ring`): The universal visible keyboard focus outline.
-- **Neutral Tag** (`tag-neutral`): Default status-tag background.
-- **Neutral Tag Text** (`tag-neutral-text`): Default status-tag text.
 
 ### Dark Theme
 
@@ -250,9 +245,9 @@ The interface uses one low elevation family. Panels and summary strips use thin 
 
 ## Shapes
 
-The common corner radius is 3px. It applies to panels, buttons, icon buttons, fields, messages, provider icons, and small nested cards. State tags use an 11px pill radius because their 22px height makes them compact status capsules. Status and event markers are circles. Segmented controls use 3px only on the outside corners.
+The common corner radius is 3px. It applies to panels, buttons, icon buttons, fields, messages, provider icons, and small nested cards. Pills and status labels use the same 3px radius. Status and event markers are circles. Segmented controls use 3px only on the outside corners.
 
-**The Small Radius Rule.** Use 3px for interactive controls and content containers. Use pills only for short status tags and circles only for status markers.
+**The Small Radius Rule.** Use 3px for interactive controls and content containers. Use the same subtle corners for status labels and account pills. Use circles only for status markers.
 
 ## Components
 
@@ -270,7 +265,9 @@ Components are small, direct, and consistent. Lucide is the interface icon pack.
 
 ### Chips
 
-- **Style:** Compact state tags use a 22px minimum height, 11px radius, `0.14rem 0.5rem` padding, and 0.68rem text.
+- **Style:** Use `Pill` for non-interactive labels. Compact labels have a 22px minimum height, 3px corners, a 1px border, `2px 7px` padding, and 0.68rem text. Regular account pills have a 32px minimum height and 0.74rem text. Both sizes share semantic surface, border, and text colors.
+- **Composition:** `Pill` is the small visual base. `StatusLabel` maps domain states to its semantic tones. `ActionPill` adds a leading group of `PillAction` buttons; `AccountChip` adds account identity and direction. `PillButton` is a native button with the same base styles. Keep independent actions as sibling buttons, each with an accessible name. Support soft, outlined, and dashed suggestion variants through shared styles, not page-specific copies.
+- **Value:** Show a label when it explains state, a required action, or a sync direction. Omit routine Ready and Available labels. Preserve PIN warnings, unsupported libraries, failures, and progress.
 - **State:** Green is good or completed. Blue is running or informational. Amber is pending or needs review. Red is blocked, failed, or degraded. Each tag contains a clear state word.
 
 ### Cards / Containers
@@ -287,6 +284,7 @@ Components are small, direct, and consistent. Lucide is the interface icon pack.
 - **Focus:** A 2px blue outline with a 2px offset.
 - **Error / Disabled:** Put field errors in problem red text. Use a pale red message panel for form-level errors. Disabled controls keep their layout and use 0.58 opacity.
 - **Grouped Units:** Join the input and unit label with shared outside 3px corners and no internal gap.
+- **Toggles:** Use `Toggle` for library inclusion, hidden suggestions, and notification preferences. Keep its width fixed and align it at the right of the setting. Put meaningful labels before the control. Where the row already names the setting, keep the toggle label accessible but visually hidden. Do not add changing Included or Excluded text beside it. Unsupported libraries keep an explanation beside their name.
 
 ### Navigation
 

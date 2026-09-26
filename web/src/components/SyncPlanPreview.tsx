@@ -1,3 +1,4 @@
+import { StatusLabel } from "./StatusLabel";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Check, CheckCircle2 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
@@ -46,7 +47,7 @@ export function SyncPlanPreview({ applying, baselineName, busy, onApply, onSelec
           <p>From {baselineName}</p>
         </div>
         <div className="sync-preview__actions">
-          <span className={`state-tag state-tag--${plan.status}`}>{plan.status}</span>
+          <StatusLabel state={plan.status}>{plan.status}</StatusLabel>
           {canApply && <StatefulButton active={applying} activeContent={<><WorkingIcon active /> Applying...</>} className="button button--primary" disabled={busy || reviewUnavailable} idleContent={<><Check aria-hidden="true" />{applyLabel}</>} onClick={onApply} type="button" />}
         </div>
       </div>
@@ -66,7 +67,7 @@ export function SyncPlanPreview({ applying, baselineName, busy, onApply, onSelec
                   <SyncPreviewCell loading={loadingPage} kind="server" secondary>{mutation.destination.connection_name}<small>{mutation.destination.account_name}</small></SyncPreviewCell>
                   <SyncPreviewCell loading={loadingPage} kind="status" secondary={mutation.from.status === "in_progress"}><PlaybackValue status={mutation.from.status} position={mutation.from.position_ms} /></SyncPreviewCell>
                   <SyncPreviewCell loading={loadingPage} kind="status" secondary={mutation.to.status === "in_progress"}><PlaybackValue status={mutation.to.status} position={mutation.to.position_ms} /></SyncPreviewCell>
-                  <SyncPreviewCell loading={loadingPage} kind="status" secondary={Boolean(mutation.error_message)}><span className={`state-tag state-tag--${mutation.state}`}>{mutation.state}</span>{mutation.error_message && <small>{mutation.error_message}</small>}</SyncPreviewCell>
+                  <SyncPreviewCell loading={loadingPage} kind="status" secondary={Boolean(mutation.error_message)}><StatusLabel state={mutation.state}>{mutation.state}</StatusLabel>{mutation.error_message && <small>{mutation.error_message}</small>}</SyncPreviewCell>
                 </tr>
               ))}</tbody>
             </table>

@@ -1,3 +1,5 @@
+import { Toggle } from "../components/Toggle";
+import { StatusLabel } from "../components/StatusLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, Clock3 } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -63,7 +65,7 @@ export function SettingsPage() {
           <section className="panel settings-panel" aria-labelledby="notifications-title">
             <div className="panel-heading"><h2 id="notifications-title"><Bell aria-hidden="true" /> Problem notifications</h2></div>
             <form className="stack-form" onSubmit={submitNotifications}>
-              <label className="check-field"><input checked={visibleNotificationsEnabled} onChange={(event) => setNotificationsEnabled(event.target.checked)} type="checkbox" /><span>Send a webhook when sync needs attention</span></label>
+              <Toggle checked={visibleNotificationsEnabled} label="Send a webhook when sync needs attention" onChange={(event) => setNotificationsEnabled(event.target.checked)} />
               <label><span>Webhook URL</span><input onChange={(event) => setNotificationURL(event.target.value)} placeholder={automation.data?.notifications.configured ? "Configured. Leave blank to keep it." : "https://example.com/webhook"} type="url" value={notificationURL} /><small>The URL is encrypted. seigo also sends a recovery message.</small></label>
               <label><span>Notify after</span><div className="unit-input"><input max={10} min={1} onChange={(event) => setFailureThreshold(event.target.valueAsNumber)} required type="number" value={visibleFailureThreshold} /><span>failed checks</span></div><small>Default: 3. This avoids alerts for short outages.</small></label>
               <StatefulButton active={saveNotifications.isPending} activeContent={<><WorkingIcon active /> Saving...</>} className="button button--primary" disabled={saveNotifications.isPending} idleContent="Save notifications" type="submit" />
@@ -74,7 +76,7 @@ export function SettingsPage() {
         <section className="panel table-panel" aria-labelledby="runs-title">
           <div className="panel-heading"><h2 id="runs-title">Recent checks</h2><span>{automation.data?.runs.length ?? 0}</span></div>
           {!automation.data?.runs.length ? <div className="empty-row">No checks have finished yet.</div> : (
-            <div className="table-scroll"><table className="data-table"><thead><tr><th>Status</th><th>Started by</th><th>Time</th><th>Result</th></tr></thead><tbody>{automation.data.runs.map((run) => <tr key={run.id}><td><span className={`state-tag state-tag--${run.state}`}>{plainRunState(run.state)}</span></td><td>{plainTrigger(run.trigger)}</td><td><time dateTime={run.started_at}>{new Date(run.started_at).toLocaleString()}</time></td><td><strong>{countLabel(run.writes, "change")}</strong><small>{run.failed ? `${countLabel(run.failed, "item")} failed. ${run.error_message ?? ""}` : run.conflicts ? `${countLabel(run.conflicts, "item")} ${run.conflicts === 1 ? "needs" : "need"} attention` : "No problems"}</small></td></tr>)}</tbody></table></div>
+            <div className="table-scroll"><table className="data-table"><thead><tr><th>Status</th><th>Started by</th><th>Time</th><th>Result</th></tr></thead><tbody>{automation.data.runs.map((run) => <tr key={run.id}><td><StatusLabel state={run.state}>{plainRunState(run.state)}</StatusLabel></td><td>{plainTrigger(run.trigger)}</td><td><time dateTime={run.started_at}>{new Date(run.started_at).toLocaleString()}</time></td><td><strong>{countLabel(run.writes, "change")}</strong><small>{run.failed ? `${countLabel(run.failed, "item")} failed. ${run.error_message ?? ""}` : run.conflicts ? `${countLabel(run.conflicts, "item")} ${run.conflicts === 1 ? "needs" : "need"} attention` : "No problems"}</small></td></tr>)}</tbody></table></div>
           )}
         </section>
     </MotionPage>

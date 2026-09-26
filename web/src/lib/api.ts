@@ -453,7 +453,7 @@ export const api = {
   },
   connections: (signal?: AbortSignal) =>
     request<{ connections: Connection[] }>("/api/v1/connections", { signal }),
-  createConnection: (input: { kind: ProviderKind; name: string; base_url: string; token: string; storage_group?: string }) =>
+  createConnection: (input: { kind: ProviderKind; name: string; base_url: string; token: string; storage_group?: string; sync_direction?: SyncDirection }) =>
     request<Connection>("/api/v1/connections", { method: "POST", body: JSON.stringify(input) }),
   updateConnection: (id: string, input: { name: string; base_url: string; token: string; storage_group: string }) =>
     request<Connection>(`/api/v1/connections/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),

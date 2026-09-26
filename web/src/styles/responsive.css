@@ -110,7 +110,7 @@
     .server-sync-direction { width: 100%; }
     .server-accounts__counts { margin-left: 0; }
     .account-manage-list li, .account-manage-list--with-pins li { grid-template-columns: minmax(0, 1fr) 152px; }
-    .account-manage-list .pin-ready, .account-manage-list .pin-form { grid-column: 1 / -1; }
+    .account-manage-list .pin-change, .account-manage-list .pin-form { grid-column: 1 / -1; }
     .pin-form input { @apply min-w-0 flex-1; }
     .webhook-manage { @apply flex-col items-stretch; }
     .webhook-manage__actions { @apply flex-wrap; }

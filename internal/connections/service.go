@@ -1,6 +1,7 @@
 package connections
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -82,11 +83,12 @@ type Library struct {
 }
 
 type CreateInput struct {
-	Kind         providers.Kind
-	Name         string
-	BaseURL      string
-	Token        string
-	StorageGroup string
+	Kind          providers.Kind
+	Name          string
+	BaseURL       string
+	Token         string
+	StorageGroup  string
+	SyncDirection SyncDirection
 }
 
 type UpdateInput struct {
@@ -121,6 +123,10 @@ func NewService(repository Repository, registry *providers.Registry, secretManag
 }
 
 func (service *Service) Create(ctx context.Context, input CreateInput) (Connection, error) {
+	direction := cmp.Or(input.SyncDirection, SendAndReceive)
+	if !direction.Valid() {
+		return Connection{}, ErrSyncDirectionInvalid
+	}
 	name := strings.TrimSpace(input.Name)
 	if len([]rune(name)) < 2 || len([]rune(name)) > 80 {
 		return Connection{}, errors.New("connection name must contain between 2 and 80 characters")
@@ -146,12 +152,13 @@ func (service *Service) Create(ctx context.Context, input CreateInput) (Connecti
 	}
 
 	return service.buildSnapshot(ctx, Connection{
-		ID:           connectionID,
-		Kind:         input.Kind,
-		Name:         name,
-		BaseURL:      baseURL,
-		StorageGroup: storageGroup,
-		CreatedAt:    service.now().UTC(),
+		ID:            connectionID,
+		Kind:          input.Kind,
+		Name:          name,
+		BaseURL:       baseURL,
+		StorageGroup:  storageGroup,
+		SyncDirection: direction,
+		CreatedAt:     service.now().UTC(),
 	}, token)
 }
 

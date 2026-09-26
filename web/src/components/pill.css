@@ -1,0 +1,52 @@
+@layer components {
+  .pill {
+    --pill-border: var(--color-line);
+    --pill-surface: var(--color-surface-muted);
+    --pill-ink: var(--color-ink);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    width: fit-content;
+    max-width: 100%;
+    min-height: 22px;
+    padding: 2px 7px;
+    border: 1px solid var(--pill-border);
+    border-radius: var(--radius-control);
+    background: var(--pill-surface);
+    color: var(--pill-ink);
+    font-size: 0.68rem;
+    font-weight: 550;
+    line-height: 1.45;
+    vertical-align: middle;
+  }
+  .pill--success { --pill-border: var(--color-healthy-border); --pill-surface: var(--color-healthy-soft); --pill-ink: var(--color-healthy-ink); }
+  .pill--warning { --pill-border: var(--color-attention-border); --pill-surface: var(--color-attention-soft); --pill-ink: var(--color-attention-ink); }
+  .pill--danger { --pill-border: var(--color-problem-border); --pill-surface: var(--color-problem-soft); --pill-ink: var(--color-problem-ink); }
+  .pill--info { --pill-border: var(--color-action); --pill-surface: var(--color-action-soft); --pill-ink: var(--color-action-ink); }
+  .pill--regular { min-height: 32px; padding: 4px 11px; font-size: 0.74rem; font-weight: 400; }
+  .pill--compact { gap: 5px; white-space: nowrap; }
+  .pill--outline, .pill--suggested { background: transparent; }
+  .pill--suggested { border-style: dashed; }
+  .pill__content { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+  .pill > svg, .pill__content > svg { width: 12px; height: 12px; flex-shrink: 0; }
+  .pill--regular > svg, .pill--regular > .pill__content > svg { width: 14px; height: 14px; }
+  .pill--with-actions { padding-block: 0; padding-left: 0; }
+  .pill--with-actions > .pill__content { padding-block: 4px; }
+  .pill__actions { display: inline-flex; align-self: stretch; flex-shrink: 0; }
+  .pill-action { display: grid; place-items: center; width: 32px; min-height: 30px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--color-ink-muted); cursor: pointer; }
+  .pill-action:first-child { border-radius: var(--radius-control) 0 0 var(--radius-control); }
+  .pill-action svg { width: 14px; height: 14px; }
+  .pill-action:hover:not(:disabled) { background: var(--color-control-hover); color: var(--color-ink); }
+  .pill-action--danger:hover:not(:disabled) { background: var(--color-problem-soft); color: var(--color-problem-ink); }
+  .pill-action--info { color: var(--color-action-dark); }
+  .pill-action--info:hover:not(:disabled) { background: var(--color-action-soft); color: var(--color-action-dark); }
+  .pill-button { cursor: pointer; justify-content: center; white-space: nowrap; }
+  .pill-button:hover:not(:disabled), .pill-button[aria-expanded="true"] { border-color: var(--color-action); background: var(--color-action-soft); }
+  .pill-button, .pill-action { transition: background-color 140ms var(--ease-out-seigo), border-color 140ms var(--ease-out-seigo), color 140ms var(--ease-out-seigo), transform 140ms var(--ease-out-seigo); }
+  .pill-button:active:not(:disabled), .pill-action:active:not(:disabled) { transform: scale(0.97); }
+  .status-label { white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) {
+    .pill-button, .pill-action { transition: none; }
+    .pill-button:active:not(:disabled), .pill-action:active:not(:disabled) { transform: none; }
+  }
+}

@@ -1,0 +1,14 @@
+@layer components {
+  .account-chip { color: var(--color-ink); animation: account-chip-enter 180ms var(--ease-out-seigo); }
+  .account-chip__label { min-width: 0; overflow-wrap: anywhere; }
+  .account-chip__label > span { color: var(--color-ink-muted); }
+  .account-chip__label strong { font-weight: 550; }
+  .account-chip__direction { display: inline-flex; align-items: center; color: var(--color-ink-muted); }
+  .account-chip__direction svg { width: 13px; height: 13px; }
+  .account-chip__pin { color: var(--color-attention-ink); font-size: 0.68rem; }
+  @keyframes account-chip-enter {
+    from { opacity: 0; transform: translateY(2px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @media (prefers-reduced-motion: reduce) { .account-chip { animation: none; } }
+}

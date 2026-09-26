@@ -248,18 +248,26 @@ func (server *Server) resolvePlaybackConflict(writer http.ResponseWriter, reques
 
 func (server *Server) createConnection(writer http.ResponseWriter, request *http.Request) {
 	var input struct {
-		Kind         providers.Kind `json:"kind"`
-		Name         string         `json:"name"`
-		BaseURL      string         `json:"base_url"`
-		Token        string         `json:"token"`
-		StorageGroup string         `json:"storage_group"`
+		Kind          providers.Kind `json:"kind"`
+		Name          string         `json:"name"`
+		BaseURL       string         `json:"base_url"`
+		Token         string         `json:"token"`
+		StorageGroup  string         `json:"storage_group"`
+		SyncDirection jsontext.Value `json:"sync_direction"`
 	}
 	if err := readJSON(request, &input); err != nil {
 		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	direction := connections.SendAndReceive
+	if len(input.SyncDirection) > 0 {
+		if err := json.Unmarshal(input.SyncDirection, &direction); err != nil || !direction.Valid() {
+			writeProblem(writer, http.StatusBadRequest, "invalid_sync_direction", connections.ErrSyncDirectionInvalid.Error())
+			return
+		}
+	}
 	connection, err := server.connections.Create(request.Context(), connections.CreateInput{
-		Kind: input.Kind, Name: input.Name, BaseURL: input.BaseURL, Token: input.Token, StorageGroup: input.StorageGroup,
+		Kind: input.Kind, Name: input.Name, BaseURL: input.BaseURL, Token: input.Token, StorageGroup: input.StorageGroup, SyncDirection: direction,
 	})
 	if err != nil {
 		server.writeConnectionError(writer, request, err)

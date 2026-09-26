@@ -1,3 +1,4 @@
+import { StatusLabel } from "../components/StatusLabel";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Check, CheckCircle2, CircleOff, Film, Library, Lightbulb, ScanSearch, Search, Tv2 } from "lucide-react";
@@ -250,16 +251,16 @@ function emptyCandidateMessage(view: InventoryPageView, mediaType: InventoryMedi
 }
 
 function CandidateRow({ candidate, busy, onApprove, onInspect }: { candidate: MatchCandidate; busy: boolean; onApprove: (candidate: MatchCandidate) => void; onInspect: (candidate: MatchCandidate) => void }) {
-  return <article className="review-row"><span className={`state-tag state-tag--${candidate.status}`}>{candidate.status === "conflict" ? "Conflict" : "Suggested"}</span><div><button className="detail-trigger detail-trigger--strong" onClick={() => onInspect(candidate)} type="button">{displayMediaTitle(candidate.left)}</button><small>{candidate.reason}</small></div><SourceComparison item={candidate.left} /><SourceComparison item={candidate.right} /><button className="button button--compact" disabled={busy} onClick={() => onApprove(candidate)} type="button"><Check aria-hidden="true" /> Approve</button></article>;
+  return <article className="review-row"><StatusLabel state={candidate.status}>{candidate.status === "conflict" ? "Conflict" : "Suggested"}</StatusLabel><div><button className="detail-trigger detail-trigger--strong" onClick={() => onInspect(candidate)} type="button">{displayMediaTitle(candidate.left)}</button><small>{candidate.reason}</small></div><SourceComparison item={candidate.left} /><SourceComparison item={candidate.right} /><button className="button button--compact" disabled={busy} onClick={() => onApprove(candidate)} type="button"><Check aria-hidden="true" /> Approve</button></article>;
 }
 
 function SourceComparison({ item }: { item: ServerItem }) { return <div className="source-cell"><strong>{item.connection_name}</strong><span>{item.provider_kind}</span><code>{identityLabel(item)}</code></div>; }
 
 function InventoryRow({ item, onInspect }: { item: ServerItem; onInspect: (item: ServerItem) => void }) {
-  return <tr><td><div className="table-title">{item.media_type === "movie" ? <Film aria-hidden="true" /> : <Tv2 aria-hidden="true" />}<span><button className="detail-trigger detail-trigger--strong" onClick={() => onInspect(item)} type="button">{displayMediaTitle(item)}</button><small>{item.provider_kind}</small></span></div></td><td><strong>{item.connection_name}</strong></td><td><code>{identityLabel(item)}</code></td><td><span className={`state-tag state-tag--${item.match_status}`}>{plainMatchStatus(item.match_status)}</span><small>{item.match_reason}</small></td></tr>;
+  return <tr><td><div className="table-title">{item.media_type === "movie" ? <Film aria-hidden="true" /> : <Tv2 aria-hidden="true" />}<span><button className="detail-trigger detail-trigger--strong" onClick={() => onInspect(item)} type="button">{displayMediaTitle(item)}</button><small>{item.provider_kind}</small></span></div></td><td><strong>{item.connection_name}</strong></td><td><code>{identityLabel(item)}</code></td><td><StatusLabel state={item.match_status}>{plainMatchStatus(item.match_status)}</StatusLabel><small>{item.match_reason}</small></td></tr>;
 }
 
 function MediaGroupRow({ group, onInspect }: { group: MediaGroup; onInspect: (group: MediaGroup) => void }) {
   const representative = group.copies[0];
-  return <tr><td><div className="table-title">{group.media_type === "movie" ? <Film aria-hidden="true" /> : <Tv2 aria-hidden="true" />}<span><button className="detail-trigger detail-trigger--strong" onClick={() => onInspect(group)} type="button">{representative ? displayMediaTitle(representative) : group.title}</button></span></div></td><td><strong>{group.copies.length}</strong><small>{group.copies.map((copy) => copy.connection_name).join(", ")}</small></td><td><code>{group.canonical_id}</code></td><td><span className={`state-tag state-tag--${group.status}`}>{plainMatchStatus(group.status)}</span></td></tr>;
+  return <tr><td><div className="table-title">{group.media_type === "movie" ? <Film aria-hidden="true" /> : <Tv2 aria-hidden="true" />}<span><button className="detail-trigger detail-trigger--strong" onClick={() => onInspect(group)} type="button">{representative ? displayMediaTitle(representative) : group.title}</button></span></div></td><td><strong>{group.copies.length}</strong><small>{group.copies.map((copy) => copy.connection_name).join(", ")}</small></td><td><code>{group.canonical_id}</code></td><td><StatusLabel state={group.status}>{plainMatchStatus(group.status)}</StatusLabel></td></tr>;
 }

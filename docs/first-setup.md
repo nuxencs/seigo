@@ -12,6 +12,8 @@ Create the only local administrator account. Use a unique password. `seigo` does
 
 Add each Plex, Jellyfin, or Emby server from Servers. Use an administrator token or API key so `seigo` can discover users, libraries, playback state, and active sessions.
 
+Choose the sync direction before you select **Test and add**. **Send only** supplies watch state but never receives sync writes. **Send and receive**, the initial choice, supplies and receives watch state. The server list shows each server's default direction and the number of account overrides, if any.
+
 Open the server management dialog to select the libraries that must take part in matching and sync. Excluded libraries are not scanned.
 
 Plex Home users can require a four-digit PIN. Enter or change the PIN beside that discovered account in the server management dialog. `seigo` exchanges it with Plex for a server-specific account token. It does not store the PIN.
@@ -22,7 +24,7 @@ Create one Person for each human whose state must synchronize. In that Person's 
 
 Suggested accounts appear in dashed pills beside existing links. Select the check mark inside a pill to accept its suggested accounts. For a proposed new Person, first review or edit the name. The check mark creates that Person and links the accounts in the pill. The × control hides the suggestion. Use **Show hidden** and the restore icon to bring it back. Suggestions remain unlinked until approved.
 
-Set **Server default** under **Sync direction** in the server management dialog. **Send only** supplies watch state but never receives sync writes. **Send and receive** supplies and receives watch state. Servers start as **Send and receive**. Existing and new accounts follow that default unless you set an override.
+Change the server default under **Sync direction** in the server management dialog. Existing and new accounts follow that default unless you set an override.
 
 Expand **Accounts and overrides** to change one account or manage a Plex Home PIN. Select **Send only** or **Send and receive** to set an override. Select **Server default** to remove it. Changing the server default updates all accounts that follow it and preserves explicit overrides. These settings remain after a server refresh. The People table marks accounts whose effective direction is send-only with an outward arrow.
 

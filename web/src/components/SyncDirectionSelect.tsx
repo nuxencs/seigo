@@ -27,7 +27,7 @@ export function ServerSyncDirectionSelect({ connection, disabled = false }: { co
   const { update, saving } = useDirectionChange();
   const helpID = useId();
   return <label className="server-sync-direction">
-    <span>Server default</span>
+    <span className="sr-only">Sync direction for {connection.name}</span>
     <select aria-busy={update.isPending} aria-describedby={helpID} disabled={disabled || saving} onChange={(event) => update.mutate({ connectionID: connection.id, direction: event.target.value as SyncDirection })} value={connection.sync_direction}>
       <option value="send_receive">Send and receive</option>
       <option value="send_only">Send only</option>

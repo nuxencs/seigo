@@ -100,10 +100,9 @@ export function OverviewPage() {
             {overview.isPending ? <LoadingSkeleton count={3} label="Loading servers" /> : !data?.connections.length ? <EmptyRow text="No servers connected." /> : (
               <div className="compact-list">
                 {data.connections.map((connection) => (
-                  <div className="compact-row" key={connection.id}>
+                  <div className="compact-row compact-row--server" key={connection.id}>
                     <span className={`provider-icon provider-icon--${connection.kind}`}>{connection.kind.slice(0, 1).toUpperCase()}</span>
                     <div><strong>{connection.name}</strong><small>{connection.server_name} {connection.server_version}</small></div>
-                    <span className="state-tag state-tag--good">Available</span>
                     <span>{connection.accounts.length} users</span>
                   </div>
                 ))}

@@ -34,8 +34,6 @@
   --color-input-addon: #edf0f2;
   --color-table-head: #f0f3f5;
   --color-table-hover: #f8fafb;
-  --color-tag: #e9edf0;
-  --color-tag-ink: #4f606a;
   --color-healthy-ink: #236f46;
   --color-attention-ink: #795014;
   --color-problem-ink: #8a342d;
@@ -46,7 +44,6 @@
   --color-selection-ink: #172126;
 
   --radius-control: 3px;
-  --radius-tag: 11px;
   --shadow-panel: 0 2px 8px rgb(43 56 64 / 6%);
   --shadow-summary: 0 2px 8px rgb(43 56 64 / 5%);
   --ease-out-seigo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -89,8 +86,6 @@
   --color-input-addon: #252f36;
   --color-table-head: #222d34;
   --color-table-hover: #202a31;
-  --color-tag: #2a353c;
-  --color-tag-ink: #c0cbd0;
   --color-healthy-ink: #8ad0a6;
   --color-attention-ink: #efbd73;
   --color-problem-ink: #ed9b94;

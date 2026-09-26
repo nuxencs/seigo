@@ -1,3 +1,4 @@
+import { Toggle } from "../components/Toggle";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus, UsersRound } from "lucide-react";
@@ -66,7 +67,7 @@ export function PeoplePage() {
         </section>
 
         <section className="panel" aria-labelledby="people-list-title">
-          <div className="panel-heading"><div><h2 id="people-list-title">People <span className="people-table__count">{people.length}</span></h2>{suggestionsQuery.isPending && <p role="status">Checking suggested links...</p>}</div>{suggestions.length > 0 && <label className="toggle-label"><input checked={showDismissed} onChange={(event) => setShowDismissed(event.target.checked)} type="checkbox" /><span>Show hidden</span></label>}</div>
+          <div className="panel-heading"><div><h2 id="people-list-title">People <span className="people-table__count">{people.length}</span></h2>{suggestionsQuery.isPending && <p role="status">Checking suggested links...</p>}</div>{suggestions.length > 0 && <Toggle checked={showDismissed} label="Show hidden" onChange={(event) => setShowDismissed(event.target.checked)} />}</div>
           {peopleQuery.isPending ? <LoadingSkeleton count={2} label="Loading people" /> : people.length === 0 && !visibleSuggestions.some((suggestion) => !suggestion.person_id) ? (
             <div className="empty-panel"><UsersRound aria-hidden="true" /><div><h2>No people added</h2><p>Add a person, then link server users.</p>{accounts.length === 0 && <Link to="/connections">Add a server first</Link>}</div></div>
           ) : (

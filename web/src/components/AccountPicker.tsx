@@ -1,6 +1,7 @@
 import { Plus, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { AccountLinkGroup } from "../lib/account-link-options";
+import { PillButton } from "./Pill";
 import { WorkingIcon } from "./WorkingIcon";
 
 type AccountPickerProps = {
@@ -98,7 +99,7 @@ export function AccountPicker({ personName, groups: getGroups, busy, onLink, tri
   }
 
   return <>
-    <button aria-expanded={open} aria-haspopup="dialog" aria-label={`Link account to ${personName}`} className="people-table__link" disabled={busy} onClick={() => { if (popover.current && triggerRef.current && !popover.current.matches(":popover-open")) { if (!error) setQuery(""); positionPicker(popover.current, triggerRef.current); } }} popoverTarget={id} ref={triggerRef} type="button"><Plus aria-hidden="true" /> Link account</button>
+    <PillButton aria-expanded={open} aria-haspopup="dialog" aria-label={`Link account to ${personName}`} disabled={busy} onClick={() => { if (popover.current && triggerRef.current && !popover.current.matches(":popover-open")) { if (!error) setQuery(""); positionPicker(popover.current, triggerRef.current); } }} popoverTarget={id} ref={triggerRef} type="button"><Plus aria-hidden="true" /> Link account</PillButton>
     <div aria-busy={Boolean(pendingID)} aria-label={`Link account to ${personName}`} className="people-table__picker" id={id} onKeyDown={navigateOptions} onToggle={(event) => { const isOpen = event.newState === "open"; setOpen(isOpen); if (isOpen) search.current?.focus({ preventScroll: true }); }} popover="auto" ref={popover} role="dialog">
       <label className="people-table__search"><Search aria-hidden="true" /><input aria-label={`Find an account for ${personName}`} onChange={(event) => setQuery(event.target.value)} placeholder="Find account or server" ref={search} value={query} /></label>
       {error && <p className="people-table__error" role="alert">{error}</p>}

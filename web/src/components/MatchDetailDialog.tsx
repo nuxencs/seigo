@@ -1,3 +1,4 @@
+import { StatusLabel } from "./StatusLabel";
 import type { MatchCandidate, MediaGroup, ServerItem } from "../lib/api";
 import { displayMediaTitle, identityLabel, plainMatchStatus } from "../lib/match-presentation";
 import { DetailDialog } from "./DetailDialog";
@@ -16,7 +17,7 @@ export function MatchDetailDialog({ candidate, group, item, onClose }: MatchDeta
       {candidate && <section className="detail-section detail-section--first">
         <h3>Decision</h3>
         <dl className="detail-grid">
-          <div><dt>Status</dt><dd><span className={`state-tag state-tag--${candidate.status}`}>{plainMatchStatus(candidate.status)}</span></dd></div>
+          <div><dt>Status</dt><dd><StatusLabel state={candidate.status}>{plainMatchStatus(candidate.status)}</StatusLabel></dd></div>
           <div><dt>Reason</dt><dd>{candidate.reason}</dd></div>
           <div className="detail-grid__wide"><dt>Evidence</dt><dd>{candidate.evidence || "No additional evidence recorded."}</dd></div>
         </dl>
@@ -24,7 +25,7 @@ export function MatchDetailDialog({ candidate, group, item, onClose }: MatchDeta
       {item && <section className="detail-section detail-section--first">
         <h3>Match result</h3>
         <dl className="detail-grid">
-          <div><dt>Status</dt><dd><span className={`state-tag state-tag--${item.match_status}`}>{plainMatchStatus(item.match_status)}</span></dd></div>
+          <div><dt>Status</dt><dd><StatusLabel state={item.match_status}>{plainMatchStatus(item.match_status)}</StatusLabel></dd></div>
           <div><dt>Reason</dt><dd>{item.match_reason || "No reason recorded."}</dd></div>
         </dl>
       </section>}

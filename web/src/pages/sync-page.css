@@ -35,9 +35,14 @@
 
   .initial-sync-destinations > span { font-size: 0.78rem; font-weight: 600; }
 
-  .initial-sync-destinations ul {
+  .initial-sync-destinations__content {
     display: flex;
     min-height: 35px;
+    align-items: center;
+  }
+
+  .initial-sync-destinations ul {
+    display: flex;
     align-items: center;
     flex-wrap: wrap;
     column-gap: 0.55rem;
@@ -52,7 +57,7 @@
   }
 
   .initial-sync-destinations strong { font-weight: 600; }
-  .initial-sync-destinations p { margin: 0; padding: 0.55rem 0; color: var(--color-ink-muted); font-size: 0.8rem; }
+  .initial-sync-destinations p { margin: 0; color: var(--color-ink-muted); font-size: 0.8rem; }
   .initial-sync-actions { display: flex; justify-content: flex-end; }
   .initial-sync-note { padding-bottom: 0.75rem; }
 

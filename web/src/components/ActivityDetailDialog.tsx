@@ -1,3 +1,4 @@
+import { StatusLabel } from "./StatusLabel";
 import type { ActivityItem } from "../lib/api";
 import { DetailDialog } from "./DetailDialog";
 
@@ -8,7 +9,7 @@ export function ActivityDetailDialog({ activity, onClose }: { activity: Activity
         <p className="detail-dialog__lead">{activity.detail}</p>
         <dl className="detail-grid">
           <div><dt>Type</dt><dd>{plainKind(activity.kind)}</dd></div>
-          <div><dt>Status</dt><dd><span className={`state-tag state-tag--${activity.state}`}>{plainState(activity.state)}</span></dd></div>
+          <div><dt>Status</dt><dd><StatusLabel state={activity.state}>{plainState(activity.state)}</StatusLabel></dd></div>
           <div><dt>Time</dt><dd><time dateTime={activity.at}>{new Date(activity.at).toLocaleString()}</time></dd></div>
           <div><dt>Event ID</dt><dd><code>{activity.id}</code></dd></div>
         </dl>
