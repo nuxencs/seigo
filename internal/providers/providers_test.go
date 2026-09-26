@@ -27,8 +27,14 @@ func TestMediaBrowserAdaptersMeetDiscoveryContract(t *testing.T) {
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				if request.Header.Get("X-Emby-Token") != "test-token" {
-					t.Errorf("X-Emby-Token = %q, want test-token", request.Header.Get("X-Emby-Token"))
+				if kind == Jellyfin {
+					if !strings.Contains(request.Header.Get("Authorization"), `Token="test-token"`) {
+						http.Error(writer, "missing Authorization token", http.StatusUnauthorized)
+						return
+					}
+				} else if request.Header.Get("X-Emby-Token") != "test-token" {
+					http.Error(writer, "missing Emby token", http.StatusUnauthorized)
+					return
 				}
 				writer.Header().Set("Content-Type", "application/json")
 				switch request.URL.Path {
@@ -309,6 +315,15 @@ func TestMediaBrowserPlaybackWriteContract(t *testing.T) {
 			type receivedRequest struct{ method, path, body string }
 			received := make(chan receivedRequest, 3)
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if kind == Jellyfin {
+					if !strings.Contains(request.Header.Get("Authorization"), `Token="token"`) {
+						http.Error(writer, "missing Authorization token", http.StatusUnauthorized)
+						return
+					}
+				} else if request.Header.Get("X-Emby-Token") != "token" {
+					http.Error(writer, "missing Emby token", http.StatusUnauthorized)
+					return
+				}
 				body, _ := io.ReadAll(request.Body)
 				received <- receivedRequest{request.Method, request.URL.Path, string(body)}
 				writer.WriteHeader(http.StatusNoContent)

@@ -8,6 +8,7 @@ import { StatefulButton } from "../components/StatefulButton";
 import { WorkingIcon } from "../components/WorkingIcon";
 import { api, type AccountItem, type PlaybackConflict, type SyncPlan } from "../lib/api";
 import { useToast } from "../lib/toast-context";
+import "./sync-page.css";
 
 const emptyPeople: NonNullable<Awaited<ReturnType<typeof api.people>>>["people"] = [];
 
@@ -33,6 +34,7 @@ export function SyncPage() {
   }, [people]);
 
   const selectedPerson = useMemo(() => people.find((person) => person.id === personID), [people, personID]);
+  const destinationMappings = selectedPerson?.mappings.filter((mapping) => mapping.account.id !== startingAccountID) ?? [];
   const refresh = async () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["sync"] }),
     queryClient.invalidateQueries({ queryKey: ["people"] }),
@@ -69,6 +71,11 @@ export function SyncPage() {
     setActivePlan(null);
   }
 
+  function selectStartingAccount(nextID: string) {
+    setStartingAccountID(nextID);
+    setActivePlan(null);
+  }
+
   return (
     <MotionPage>
         <header className="page-header">
@@ -79,11 +86,19 @@ export function SyncPage() {
         <section className="panel initial-sync-panel" aria-labelledby="starting-state-title">
           <div className="panel-heading"><h2 id="starting-state-title">Choose starting state</h2></div>
           <p className="panel-description">After this step, the latest watch-state change wins. No server stays in charge.</p>
-          <div className="initial-sync-controls">
-            <label><span>Person</span><select disabled={busy} onChange={(event) => selectPerson(event.target.value)} value={personID}><option value="">Select a person</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}{person.initialized_at ? " - complete" : ""}</option>)}</select></label>
-            <ArrowRight aria-hidden="true" />
-            <label><span>Starting server</span><select disabled={!selectedPerson || busy} onChange={(event) => setStartingAccountID(event.target.value)} value={startingAccountID}><option value="">Select a server user</option>{selectedPerson?.mappings.map((mapping) => <option key={mapping.account.id} value={mapping.account.id}>{mapping.account.connection_name} - {mapping.account.name}</option>)}</select></label>
-            <StatefulButton active={preview.isPending} activeContent={<><WorkingIcon active /> Preparing...</>} className="button button--primary" disabled={busy || !personID || !startingAccountID || (selectedPerson?.mappings.length ?? 0) < 2} idleContent={<><Eye aria-hidden="true" /> Preview changes</>} onClick={() => preview.mutate()} type="button" />
+          <div className="initial-sync-setup">
+            <label className="initial-sync-person"><span>Person</span><select disabled={busy} onChange={(event) => selectPerson(event.target.value)} value={personID}><option value="">Select a person</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}{person.initialized_at ? " - complete" : ""}</option>)}</select></label>
+            <div className="initial-sync-transfer">
+              <label><span>Copy watch state from</span><select disabled={!selectedPerson || busy} onChange={(event) => selectStartingAccount(event.target.value)} value={startingAccountID}><option value="">Select a server user</option>{selectedPerson?.mappings.map((mapping) => <option key={mapping.account.id} value={mapping.account.id}>{mapping.account.connection_name} - {mapping.account.name}</option>)}</select></label>
+              <ArrowRight aria-hidden="true" className="initial-sync-transfer__arrow" />
+              <div className="initial-sync-destinations" role="group" aria-labelledby="sync-destinations-label">
+                <span id="sync-destinations-label">To linked users</span>
+                {startingAccountID && destinationMappings.length > 0 ? (
+                  <ul>{destinationMappings.map(({ account }) => <li key={account.id}><strong>{account.connection_name}</strong><span>{account.name}</span></li>)}</ul>
+                ) : <p>{!selectedPerson ? "Select a person first" : !startingAccountID ? "Select a starting server first" : "No destination users"}</p>}
+              </div>
+            </div>
+            <div className="initial-sync-actions"><StatefulButton active={preview.isPending} activeContent={<><WorkingIcon active /> Preparing...</>} className="button button--primary" disabled={busy || !personID || !startingAccountID || (selectedPerson?.mappings.length ?? 0) < 2} idleContent={<><Eye aria-hidden="true" /> Preview changes</>} onClick={() => preview.mutate()} type="button" /></div>
           </div>
           {selectedPerson && selectedPerson.mappings.length < 2 && <p className="page-note initial-sync-note"><UsersRound aria-hidden="true" /> <span>Link at least two server users first. <Link to="/people">Open people</Link></span></p>}
         </section>

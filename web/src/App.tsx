@@ -3,6 +3,7 @@ import { Outlet } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 import { api, type Bootstrap } from "./lib/api";
 import { AuthContext } from "./lib/auth";
+import { clearSession } from "./lib/session-cache";
 
 const LoginPage = lazy(() => import("./pages/LoginPage").then((module) => ({ default: module.LoginPage })));
 const SetupPage = lazy(() => import("./pages/SetupPage").then((module) => ({ default: module.SetupPage })));
@@ -29,16 +30,8 @@ function AuthenticatedApp() {
   }
 
   async function logout() {
-    try {
-      await api.logout();
-    } finally {
-      queryClient.clear();
-      queryClient.setQueryData<Bootstrap>(["bootstrap"], {
-        setup_required: false,
-        authenticated: false,
-        username: "",
-      });
-    }
+    await api.logout();
+    await clearSession(queryClient);
   }
 
   if (bootstrap.isPending) {

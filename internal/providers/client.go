@@ -93,6 +93,9 @@ func (client providerClient) do(
 		request.Header.Set("X-Plex-Token", endpoint.Token)
 		request.Header.Set("X-Plex-Client-Identifier", "seigo")
 		request.Header.Set("X-Plex-Product", "seigo")
+	} else if client.kind == Jellyfin {
+		// Jellyfin 12 disables legacy token headers by default.
+		request.Header.Set("Authorization", fmt.Sprintf(`MediaBrowser Client="seigo", Device="server", DeviceId="seigo", Version="0.1", Token=%q`, endpoint.Token))
 	} else {
 		request.Header.Set("X-Emby-Token", endpoint.Token)
 		request.Header.Set("Authorization", `MediaBrowser Client="seigo", Device="server", DeviceId="seigo", Version="0.1"`)
@@ -152,6 +155,9 @@ func (client providerClient) sendJSON(ctx context.Context, method string, endpoi
 		request.Header.Set("X-Plex-Token", endpoint.Token)
 		request.Header.Set("X-Plex-Client-Identifier", "seigo")
 		request.Header.Set("X-Plex-Product", "seigo")
+	} else if client.kind == Jellyfin {
+		// Jellyfin 12 disables legacy token headers by default.
+		request.Header.Set("Authorization", fmt.Sprintf(`MediaBrowser Client="seigo", Device="server", DeviceId="seigo", Version="0.1", Token=%q`, endpoint.Token))
 	} else {
 		request.Header.Set("X-Emby-Token", endpoint.Token)
 		request.Header.Set("Authorization", `MediaBrowser Client="seigo", Device="server", DeviceId="seigo", Version="0.1"`)

@@ -7,6 +7,8 @@ import {
   LogOut,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Server,
   ScanSearch,
   Settings,
@@ -14,9 +16,14 @@ import {
   UsersRound,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { useState } from "react";
 import { m, useReducedMotion } from "motion/react";
 import { useAuth } from "../lib/auth";
 import { useTheme, type ThemePreference } from "../lib/theme-state";
+import { useToast } from "../lib/toast-context";
+import { WorkingIcon } from "./WorkingIcon";
+
+const sidebarStorageKey = "seigo-sidebar-collapsed";
 
 const navigation = [
   { label: "Overview", icon: LayoutDashboard, to: "/" },
@@ -31,6 +38,15 @@ const navigation = [
 export function AppShell() {
   const { username, logout } = useAuth();
   const { preference, setPreference } = useTheme();
+  const { pushToast } = useToast();
+  const [signingOut, setSigningOut] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(sidebarStorageKey) === "true";
+    } catch {
+      return false;
+    }
+  });
   const reduceMotion = useReducedMotion();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const overview = useQuery({
@@ -42,34 +58,64 @@ export function AppShell() {
   const statusDetail = overview.isError ? "Open Overview for details." : overview.data?.status.detail ?? "Loading system status...";
   const statusState = overview.isError ? "degraded" : overview.data?.status.state ?? "checking";
 
+  function toggleSidebar() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(sidebarStorageKey, String(next));
+    } catch {
+      // The sidebar still works when the browser blocks local storage.
+    }
+  }
+
+  async function signOut() {
+    setSigningOut(true);
+    try {
+      await logout();
+    } catch {
+      pushToast("Could not sign out. Try again.", { tone: "error" });
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell${collapsed ? " app-shell--collapsed" : ""}`}>
       <aside className="sidebar">
         <Link className="sidebar__brand" to="/" aria-label="seigo overview">
-          <span>seigo</span>
+          <span aria-hidden="true">s<span className="sidebar__brand-rest">eigo</span></span>
           <small>watch state sync</small>
         </Link>
-        <nav aria-label="Main navigation">
+        <nav aria-label="Main navigation" id="sidebar-navigation">
           {navigation.map(({ label, icon: Icon, to }) => {
             const active = to === "/" ? pathname === "/" : pathname.startsWith(to);
             return (
               <Link
                 activeOptions={{ exact: to === "/" }}
                 activeProps={{ className: "sidebar-link sidebar-link--active" }}
+                aria-label={label}
                 className="sidebar-link"
                 key={to}
                 to={to}
+                title={collapsed ? label : undefined}
               >
                 {active && <m.span className="sidebar-link__indicator" layoutId="active-navigation" transition={{ duration: reduceMotion ? 0.01 : 0.24, ease: [0.16, 1, 0.3, 1] }} />}
-                <Icon aria-hidden="true" />
-                <span>{label}</span>
+                <span className="sidebar-link__icon"><Icon aria-hidden="true" /></span>
+                <span className="sidebar-link__label">{label}</span>
               </Link>
             );
           })}
         </nav>
         <div className="sidebar__footer">
-          <span>v0.1</span>
-          <span>MIT</span>
+          <div className="sidebar__session">
+            <span className="sidebar__username" title={username}>{username}</span>
+            <button aria-busy={signingOut} aria-label="Sign out" className="icon-button sidebar__button sidebar__logout" disabled={signingOut} onClick={() => void signOut()} title={`Sign out (${username})`} type="button">
+              {signingOut ? <WorkingIcon active /> : <LogOut aria-hidden="true" />}
+            </button>
+            <button aria-controls="sidebar-navigation" aria-expanded={!collapsed} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} className="icon-button sidebar__button sidebar__toggle" onClick={toggleSidebar} title={collapsed ? "Expand sidebar" : "Collapse sidebar"} type="button">
+              {collapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -89,10 +135,6 @@ export function AppShell() {
           </div>
           <div className="topbar__actions">
             <ThemeButton preference={preference} onChange={setPreference} />
-            <span className="operator-name">{username}</span>
-            <button aria-label="Sign out" className="icon-button" onClick={() => void logout()} type="button">
-              <LogOut aria-hidden="true" />
-            </button>
           </div>
         </header>
         <Outlet />

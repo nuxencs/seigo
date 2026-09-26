@@ -1,0 +1,54 @@
+@layer components {
+  .person-record {
+    display: grid;
+    grid-template-columns: minmax(140px, 0.7fr) minmax(180px, 1.3fr) auto;
+    align-items: center;
+    gap: 0.75rem 1rem;
+    padding: 0.75rem 0.9rem;
+  }
+
+  .person-record + .person-record { border-top: 1px solid var(--color-line); }
+  .person-record__identity { min-width: 0; }
+  .person-record__identity h3 { margin-bottom: 0.3rem; overflow-wrap: anywhere; }
+
+  .person-record__accounts {
+    display: grid;
+    gap: 0.15rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .person-record__account { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
+  .person-record__account-identity { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; column-gap: 0.55rem; min-width: 0; overflow-wrap: anywhere; }
+  .person-record__account-identity strong { font-size: 0.8rem; font-weight: 600; }
+  .person-record__account-identity small { font-size: 0.76rem; }
+  .person-record__unlink { flex-shrink: 0; }
+  .person-record__empty { padding-block: 0.3rem; color: var(--color-ink-muted); font-size: 0.8rem; }
+  .person-record__actions { display: flex; align-items: center; gap: 0.4rem; }
+  .person-record__actions .button { white-space: nowrap; }
+
+  .person-record__link-form {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: end;
+    gap: 0.55rem;
+    border-top: 1px solid var(--color-line);
+    padding-top: 0.75rem;
+  }
+
+  .person-record__link-form label { flex: 1; min-width: 0; max-width: 360px; }
+  .person-record__link-form p { align-self: center; margin: 0 auto 0 0; color: var(--color-ink-muted); font-size: 0.8rem; }
+
+  @media (max-width: 700px) {
+    .person-record { grid-template-columns: minmax(0, 1fr); }
+    .person-record__actions { justify-content: flex-end; }
+  }
+
+  @media (max-width: 560px) {
+    .person-record__link-form { flex-wrap: wrap; }
+    .person-record__link-form label { flex-basis: 100%; max-width: none; }
+    .person-record__link-form p { flex-basis: 100%; }
+  }
+}

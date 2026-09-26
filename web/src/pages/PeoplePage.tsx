@@ -7,6 +7,7 @@ import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { MotionPage } from "../components/MotionPage";
 import { api } from "../lib/api";
 import { useToast } from "../lib/toast-context";
+import "./people-page.css";
 
 const emptyPeople: NonNullable<Awaited<ReturnType<typeof api.people>>>["people"] = [];
 const emptyAccounts: NonNullable<Awaited<ReturnType<typeof api.availableAccounts>>>["accounts"] = [];
@@ -16,6 +17,7 @@ export function PeoplePage() {
   const { pushToast } = useToast();
   const [name, setName] = useState("");
   const [selectedAccounts, setSelectedAccounts] = useState<Record<string, string>>({});
+  const [linkingPersonID, setLinkingPersonID] = useState("");
   const [pendingDelete, setPendingDelete] = useState("");
   const [showDismissed, setShowDismissed] = useState(false);
   const [suggestedNames, setSuggestedNames] = useState<Record<string, string>>({});
@@ -35,7 +37,7 @@ export function PeoplePage() {
   ]);
   const toastError = (error: Error) => pushToast(error.message, { tone: "error" });
   const create = useMutation({ mutationFn: api.createPerson, onSuccess: async (person) => { setName(""); pushToast(`${person.name} added.`); await refresh(); }, onError: toastError });
-  const map = useMutation({ mutationFn: ({ personID, accountID }: { personID: string; accountID: string }) => api.mapAccount(personID, accountID), onSuccess: async (_, variables) => { setSelectedAccounts((current) => ({ ...current, [variables.personID]: "" })); pushToast("Server user linked."); await refresh(); }, onError: toastError });
+  const map = useMutation({ mutationFn: ({ personID, accountID }: { personID: string; accountID: string }) => api.mapAccount(personID, accountID), onSuccess: async (_, variables) => { setSelectedAccounts((current) => ({ ...current, [variables.personID]: "" })); setLinkingPersonID(""); pushToast("Server user linked."); await refresh(); }, onError: toastError });
   const unmap = useMutation({ mutationFn: ({ personID, mappingID }: { personID: string; mappingID: string }) => api.unmapAccount(personID, mappingID), onSuccess: async () => { pushToast("Server user unlinked."); await refresh(); }, onError: toastError });
   const remove = useMutation({ mutationFn: api.deletePerson, onSuccess: async () => { setPendingDelete(""); pushToast("Person removed. Media servers were not changed."); await refresh(); }, onError: toastError });
   const approveSuggestion = useMutation({ mutationFn: ({ fingerprint, name }: { fingerprint: string; name: string }) => api.approveAccountLinkSuggestion(fingerprint, name), onSuccess: async (person) => { pushToast(`${person.name} linked across servers.`); await refresh(); }, onError: toastError });
@@ -78,24 +80,27 @@ export function PeoplePage() {
           ) : (
             <div className="people-list">
               {people.map((person) => (
-                <article className="person-row" key={person.id}>
-                  <header><div><h3>{person.name}</h3><p>{person.initialized_at ? "Automatic sync active" : "Initial sync not complete"}</p></div><span className={`state-tag ${person.initialized_at ? "state-tag--good" : "state-tag--warning"}`}>{person.initialized_at ? "Active" : "Setup needed"}</span></header>
-                  <div className="linked-users">
+                <article aria-labelledby={`person-${person.id}-name`} className="person-record" key={person.id}>
+                  <header className="person-record__identity"><h3 id={`person-${person.id}-name`}>{person.name}</h3><span className={`state-tag ${person.initialized_at ? "state-tag--good" : "state-tag--warning"}`} title={person.initialized_at ? "Automatic sync active" : "Initial sync not complete"}>{person.initialized_at ? "Sync active" : "Setup needed"}</span></header>
+                  <ul aria-label={`Linked users for ${person.name}`} className="person-record__accounts">
                     {person.mappings.map((mapping) => (
-                      <div className="linked-user" key={mapping.id}>
-                        <span className={`provider-icon provider-icon--${mapping.account.provider_kind}`}><Link2 aria-hidden="true" /></span>
-                        <div><strong>{mapping.account.name}</strong><small>{mapping.account.connection_name}</small></div>
+                      <li className="person-record__account" key={mapping.id}>
+                        <span aria-hidden="true" className={`provider-dot provider-dot--${mapping.account.provider_kind}`} />
+                        <div className="person-record__account-identity"><strong>{mapping.account.name}</strong><small>{mapping.account.connection_name}</small></div>
                         {mapping.account.credential_state === "requires_pin" && <span className="state-tag state-tag--warning">PIN needed</span>}
-                        <button aria-label={`Unlink ${mapping.account.name}`} className="icon-button" disabled={busy} onClick={() => unmap.mutate({ personID: person.id, mappingID: mapping.id })} type="button"><Unlink aria-hidden="true" /></button>
-                      </div>
+                        <button aria-label={`Unlink ${mapping.account.name} on ${mapping.account.connection_name} from ${person.name}`} className="icon-button person-record__unlink" disabled={busy} onClick={() => unmap.mutate({ personID: person.id, mappingID: mapping.id })} title={`Unlink ${mapping.account.name} on ${mapping.account.connection_name}`} type="button"><Unlink aria-hidden="true" /></button>
+                      </li>
                     ))}
-                    {person.mappings.length === 0 && <p className="empty-row">No server users linked.</p>}
+                    {person.mappings.length === 0 && <li className="person-record__empty">No server users linked.</li>}
+                  </ul>
+                  <div className="person-record__actions">
+                    <button aria-controls={`person-${person.id}-link`} aria-expanded={linkingPersonID === person.id} aria-label={`Link a server user to ${person.name}`} className="button button--compact" disabled={busy} onClick={() => setLinkingPersonID(linkingPersonID === person.id ? "" : person.id)} type="button"><Link2 aria-hidden="true" /> Link user</button>
+                    <button aria-label={`Remove ${person.name}`} className="icon-button icon-button--control icon-button--danger" disabled={busy} onClick={() => { remove.reset(); setPendingDelete(person.id); }} title={`Remove ${person.name}`} type="button"><Trash2 aria-hidden="true" /></button>
                   </div>
-                  <footer>
-                    <label><span>Server user</span><select onChange={(event) => setSelectedAccounts((current) => ({ ...current, [person.id]: event.target.value }))} value={selectedAccounts[person.id] ?? ""}><option value="">Select a user</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.connection_name} - {account.name}</option>)}</select></label>
-                    <button className="button" disabled={busy || !selectedAccounts[person.id]} onClick={() => map.mutate({ personID: person.id, accountID: selectedAccounts[person.id] })} type="button">Link user</button>
-                    <button aria-label={`Remove ${person.name}`} className="icon-button icon-button--control icon-button--danger person-delete" disabled={busy} onClick={() => { remove.reset(); setPendingDelete(person.id); }} title={`Remove ${person.name}`} type="button"><Trash2 aria-hidden="true" /></button>
-                  </footer>
+                  {linkingPersonID === person.id && <form className="person-record__link-form" id={`person-${person.id}-link`} onSubmit={(event) => { event.preventDefault(); if (selectedAccounts[person.id]) map.mutate({ personID: person.id, accountID: selectedAccounts[person.id] }); }}>
+                    {accounts.length === 0 ? <p>No unlinked server users are available.</p> : <><label><span>Server user for {person.name}</span><select disabled={busy} onChange={(event) => setSelectedAccounts((current) => ({ ...current, [person.id]: event.target.value }))} required value={selectedAccounts[person.id] ?? ""}><option value="">Select a user</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.connection_name} - {account.name}</option>)}</select></label><button className="button button--primary" disabled={busy || !selectedAccounts[person.id]} type="submit">{map.isPending ? "Linking..." : "Link user"}</button></>}
+                    <button className="button" disabled={busy} onClick={() => setLinkingPersonID("")} type="button">Cancel</button>
+                  </form>}
                 </article>
               ))}
             </div>

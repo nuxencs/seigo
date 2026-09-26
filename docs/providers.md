@@ -13,6 +13,7 @@
 ## Jellyfin
 
 - Use an administrator API key.
+- Jellyfin 12 disables legacy authentication by default. `seigo` sends the key in the supported `Authorization` header. Keep the existing key when you upgrade.
 - The connection credential reads and writes all discovered user states.
 - Watch, unwatch, resume, duration, last-played time, and active-session protection are supported.
 

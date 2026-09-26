@@ -223,13 +223,13 @@ The top-bar theme control cycles through system, light, and dark preferences. St
 
 ## Layout
 
-The desktop shell uses a fixed 216px sidebar and a shared 64px shell-header height for both the sidebar brand and sticky top bar. Their bottom dividers form one continuous line. The page area has a 1500px maximum width, centered alignment, and 1.5rem padding. The sidebar keeps the product, all main destinations, and build metadata in stable positions. The shared top bar shows global system status on every page and keeps the main page action visible. Page headings stay in the page content and do not replace the global status.
+The desktop shell uses a 216px sidebar that can collapse to a 60px icon rail. The sidebar brand and sticky top bar share a 64px header height. Their bottom dividers form one continuous line. The page area has a 1500px maximum width, centered alignment, and 1.5rem padding. The sidebar keeps the product and all main destinations in stable positions. Its footer shows the username beside compact Sign out and collapse icon buttons in one row. The two buttons stack in the collapsed rail. Omit version and license metadata from the shell. The shared top bar shows global system status and the theme control. Page headings stay in the page content and do not replace the global status.
 
 Content uses simple panels and practical grids. Overview uses a three-item summary strip followed by two columns for servers and recent activity. Settings uses two columns. Forms use up to three columns. Dense records use rows and tables with horizontal scrolling when their relationships must remain intact.
 
 At 1100px, Overview and Settings become one column, and dense rows simplify. At 820px, the sidebar moves to the top of the page. Its navigation becomes a single horizontal row with `overflow-x: auto`; items keep their full labels and do not wrap. The active marker moves from the left edge to the bottom edge. The top bar becomes static, page padding reduces to 1rem, and multi-column forms stack. At 560px, the base type becomes 13px, summary items become one column, and controls stack where needed.
 
-**The Stable Desktop Shell Rule.** Keep the 216px sidebar and shared 64px shell-header height on desktop. Do not replace them with floating or decorative navigation.
+**The Stable Desktop Shell Rule.** Keep the 216px expanded sidebar, 60px collapsed rail, and shared 64px shell-header height on desktop. Store the collapse preference locally. Do not replace them with floating or decorative navigation.
 
 **The Shared Status Rule.** Use the top bar for global system status on every page. Keep page titles and page-specific feedback in the content area. Do not repeat a page title in the top bar.
 
@@ -237,13 +237,12 @@ At 1100px, Overview and Settings become one column, and dense rows simplify. At 
 
 ## Elevation & Depth
 
-The interface uses one low elevation family. Panels and summary strips use thin gray borders with a soft `0 2px 8px` shadow at 5% to 6% opacity. The sticky top bar uses the same shadow at 8% opacity. Most depth comes from the page-gray background, white panels, muted panel footers, and row dividers. Buttons do not lift or move on hover.
+The interface uses one low elevation family. Panels and summary strips use thin gray borders with a soft `0 2px 8px` shadow at 5% to 6% opacity. The sticky top bar uses an opaque surface and no shadow. It shares the sidebar brand's 1px bottom border, theme-aware divider color, and fixed height, so the line stays continuous during scrolling and sidebar transitions. Most depth comes from the page-gray background, white panels, muted panel footers, and row dividers. Buttons do not lift or move on hover.
 
 ### Shadow Vocabulary
 
 - **Panel Low** (`box-shadow: 0 2px 8px rgb(43 56 64 / 6%)`): Standard content panels.
 - **Summary Low** (`box-shadow: 0 2px 8px rgb(43 56 64 / 5%)`): Overview summary strips.
-- **Top Bar** (`box-shadow: 0 2px 8px rgb(32 43 49 / 8%)`): Sticky desktop status and action bar.
 
 ### Named Rules
 
@@ -291,9 +290,15 @@ Components are small, direct, and consistent. Lucide is the interface icon pack.
 
 ### Navigation
 
-Desktop navigation is a 216px dark sidebar. Links are 42px high with 17px Lucide icons and full labels. The active link uses the darker sidebar surface, white text, a light-blue 3px left marker, and a light-blue icon. Use Lucide `ScanSearch` for Matches. Use the short `Sync` label for initial sync. On mobile, the brand remains above a horizontal scroll row. Links keep full labels, and the active marker becomes a light-blue 3px bottom border.
+Desktop navigation is a collapsible dark sidebar. Links are 42px high with 17px Lucide icons and full labels when expanded. Collapsed links keep accessible names and hover titles. The active link uses the darker sidebar surface, white text, a light-blue 3px left marker, and a light-blue icon. Use Lucide `ScanSearch` for Matches. Use the short `Sync` label for initial sync. Put the username, Sign out, and the collapse control at the bottom. On mobile, show the username and Sign out beside the brand, above the horizontal scroll row. Hide the desktop collapse control. Links keep full labels regardless of the desktop collapse preference, and the active marker becomes a light-blue 3px bottom border.
 
-The authenticated shell stays mounted during route changes. Move one shared Motion layout marker between active links instead of recreating the sidebar. Each route page enters with a short 8px upward movement and fade. The status dot animates when its state changes. The server add form animates open and closed. Disable page-entry and layout movement when the user requests reduced motion.
+The authenticated shell stays mounted during route changes. Move one shared Motion layout marker between active links instead of recreating the sidebar. Each route page enters with a short 8px upward movement and fade. The status dot animates when its state changes. Add server uses the shared modal dialog. Disable page-entry and layout movement when the user requests reduced motion.
+
+Sidebar expansion and collapse take 300ms. Keep navigation icons in a fixed 60px column. Clip and fade labels without removing them from the layout. Keep the brand baseline fixed. Animate the footer buttons between their inline and stacked positions so they do not snap during the transition.
+
+### Authentication
+
+Keep the app name, headline, and short provider description on the sign-in page. Omit feature bullets and the local-authentication footnote. Start the username field empty. Successful sign-out shows the sign-in form immediately and clears private cached data. If the server cannot end the session, keep the current screen and show a retry message.
 
 ### Health Panel
 
@@ -321,6 +326,8 @@ When a button changes between idle and working states, transition its icon, labe
 
 ### Account Link Suggestions
 
+Keep each Person in a compact row with their name, sync state, linked account and server names, and actions. Use plain account rows with provider dots instead of nested cards. **Link user** reveals that Person's selector and closes it after a successful link. Keep unlink actions beside their accounts and retain the remove confirmation. Stack each record on narrow screens.
+
 On People, suggest exact normalized display-name matches only when the accounts come from different servers. If all accounts are unmapped, let the administrator edit the proposed Person name and create the Person and mappings in one approval. If one account already belongs to a Person, propose linking the remaining accounts to that Person. Do not create an approval when accounts already belong to different People or when one server has multiple same-name candidates.
 
 **Not the same person** hides only that exact suggestion. The decision is persistent, visible through **Show hidden**, and reversible through **Restore**. It never removes an account from manual selection or prevents a later manual link.
@@ -343,11 +350,15 @@ Automatic checks default to 30 minutes and cannot run more often than every 30 m
 
 ### Server Management
 
+Add server opens the same modal frame as server editing. Show the provider choice, name, URL, and required credential. Keep Cancel beside **Test and add**. Preserve the form when dismissed and close it after a successful connection. Connection errors remain visible above the dialog.
+
 Open one server management dialog from the server name or Edit action. Put Name, URL, optional Shared storage group, and the provider credential first. Servers use shared-storage path trust only when they have the same non-empty group name and expose the same full paths. Explain that incorrect grouping can create false matches. The credential is optional during edit; a blank value keeps the current credential. Use **Test and save** as the primary action. Show library inclusion next, then remote users and Plex Home PIN management, then technical details and capabilities. Excluding a library removes its media from matching and sync. Including it requires a new scan. Stack the settings fields to one column below 560px.
 
 **The Cohesive Management Rule.** Group settings that describe one server in one modal workspace. Keep common row actions, including refresh and remove, on the server card.
 
-### Initial Sync Prerequisite Notice
+### Initial Sync
+
+Choose the Person separately from the transfer direction. Below that selector, show **Copy watch state from** and an arrow to **To linked users**, listing each destination server and account. The Person supplies context and is never an arrow endpoint. Stack source and destinations on mobile. Keep **Preview changes** below the transfer. Changing the Person or starting server clears the visible preview.
 
 When the selected Person has fewer than two linked server users, place a compact notice directly below the initial-sync controls. Align the Lucide `UsersRound` icon with the plain instruction **Link at least two server users first.** Add the **Open people** link in the same line. Separate the notice with the panel divider and standard 0.75rem by 0.9rem spacing. Do not use a large empty state or urgent error treatment for this prerequisite.
 

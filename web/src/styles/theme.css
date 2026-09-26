@@ -30,7 +30,6 @@
   --color-code: #425660;
   --color-control-hover: #f4f6f7;
   --color-control-hover-border: #8999a3;
-  --color-topbar: rgb(255 255 255 / 96%);
   --color-input: #ffffff;
   --color-input-addon: #edf0f2;
   --color-table-head: #f0f3f5;
@@ -50,7 +49,6 @@
   --radius-tag: 11px;
   --shadow-panel: 0 2px 8px rgb(43 56 64 / 6%);
   --shadow-summary: 0 2px 8px rgb(43 56 64 / 5%);
-  --shadow-topbar: 0 2px 8px rgb(32 43 49 / 8%);
   --ease-out-seigo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -87,7 +85,6 @@
   --color-code: #bfd0d8;
   --color-control-hover: #27333a;
   --color-control-hover-border: #65757e;
-  --color-topbar: rgb(25 34 41 / 96%);
   --color-input: #141c21;
   --color-input-addon: #252f36;
   --color-table-head: #222d34;
@@ -104,5 +101,4 @@
   --color-selection-ink: #f2f7f9;
   --shadow-panel: 0 2px 12px rgb(0 0 0 / 22%);
   --shadow-summary: 0 2px 10px rgb(0 0 0 / 18%);
-  --shadow-topbar: 0 2px 10px rgb(0 0 0 / 22%);
 }

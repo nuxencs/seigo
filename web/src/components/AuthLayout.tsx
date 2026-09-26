@@ -1,4 +1,3 @@
-import { CheckCircle2 } from "lucide-react";
 import type { ReactNode } from "react";
 
 type AuthLayoutProps = {
@@ -15,11 +14,6 @@ export function AuthLayout({ title, description, children }: AuthLayoutProps) {
         <div>
           <h1>Keep watch state in sync.</h1>
           <p>One small service for Plex, Jellyfin, and Emby.</p>
-          <ul>
-            <li><CheckCircle2 aria-hidden="true" /> One administrator</li>
-            <li><CheckCircle2 aria-hidden="true" /> Safe first-sync preview</li>
-            <li><CheckCircle2 aria-hidden="true" /> Automatic checks and retries</li>
-          </ul>
         </div>
       </section>
       <section className="auth-panel">
@@ -28,7 +22,6 @@ export function AuthLayout({ title, description, children }: AuthLayoutProps) {
           <p className="auth-description">{description}</p>
           {children}
         </div>
-        <p className="auth-footnote">Local authentication. Your password stays on this server.</p>
       </section>
     </main>
   );

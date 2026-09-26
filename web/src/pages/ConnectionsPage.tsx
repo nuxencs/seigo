@@ -1,8 +1,9 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, Plus, Server, Trash2 } from "lucide-react";
-import { AnimatePresence, m, useReducedMotion } from "motion/react";
+import { m } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { ConnectionDetailDialog } from "../components/ConnectionDetailDialog";
+import { DetailDialog } from "../components/DetailDialog";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { MotionPage } from "../components/MotionPage";
 import { StatefulButton } from "../components/StatefulButton";
@@ -19,7 +20,6 @@ const providerDefaults: Record<ProviderKind, { label: string; url: string; crede
 };
 
 export function ConnectionsPage() {
-  const reduceMotion = useReducedMotion();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const [showForm, setShowForm] = useState(false);
@@ -162,32 +162,20 @@ export function ConnectionsPage() {
     <MotionPage>
         <header className="page-header">
           <div><h1>Servers</h1><p>Connect Plex, Jellyfin, and Emby.</p></div>
-          <button className="button button--primary" onClick={() => setShowForm((value) => !value)} type="button"><Plus aria-hidden="true" /> Add server</button>
+          <button aria-haspopup="dialog" className="button button--primary" onClick={() => setShowForm(true)} type="button"><Plus aria-hidden="true" /> Add server</button>
         </header>
 
         {error && <div className="message message--error" role="alert">{error}</div>}
 
-        <AnimatePresence initial={false}>
-          {showForm && (
-          <m.section
-            animate={{ clipPath: "inset(0 0 0 0)", opacity: 1 }}
-            aria-labelledby="add-server-title"
-            className="panel form-panel"
-            exit={{ clipPath: reduceMotion ? "inset(0 0 0 0)" : "inset(0 0 100% 0)", opacity: 0 }}
-            initial={{ clipPath: reduceMotion ? "inset(0 0 0 0)" : "inset(0 0 100% 0)", opacity: 0 }}
-            transition={{ duration: reduceMotion ? 0.1 : 0.24, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <div className="panel-heading"><h2 id="add-server-title">Add server</h2><button className="text-button" onClick={() => setShowForm(false)} type="button">Cancel</button></div>
-            <form className="form-grid" onSubmit={submit}>
-              <fieldset className="provider-picker"><legend>Server type</legend><div>{(Object.keys(providerDefaults) as ProviderKind[]).map((value) => <button aria-pressed={kind === value} key={value} onClick={() => chooseProvider(value)} type="button">{providerDefaults[value].label}</button>)}</div></fieldset>
-              <label><span>Name</span><input maxLength={80} minLength={2} onChange={(event) => setName(event.target.value)} required value={name} /></label>
-              <label><span>URL</span><input onChange={(event) => setBaseURL(event.target.value)} placeholder={providerDefaults[kind].url} required type="url" value={baseURL} /></label>
-              <label><span>{providerDefaults[kind].credential}</span><input autoComplete="off" maxLength={4096} onChange={(event) => setToken(event.target.value)} required type="password" value={token} /><small>Encrypted before it is stored.</small></label>
-              <div className="form-actions"><StatefulButton active={create.isPending} activeContent={<><WorkingIcon active /> Testing...</>} className="button button--primary" disabled={create.isPending} idleContent="Test and add" type="submit" /></div>
-            </form>
-          </m.section>
-          )}
-        </AnimatePresence>
+        <DetailDialog onClose={() => setShowForm(false)} open={showForm} title="Add server" wide>
+          <form className="form-grid p-0" onSubmit={submit}>
+            <fieldset className="provider-picker"><legend>Server type</legend><div>{(Object.keys(providerDefaults) as ProviderKind[]).map((value) => <button aria-pressed={kind === value} key={value} onClick={() => chooseProvider(value)} type="button">{providerDefaults[value].label}</button>)}</div></fieldset>
+            <label><span>Name</span><input maxLength={80} minLength={2} onChange={(event) => setName(event.target.value)} required value={name} /></label>
+            <label><span>URL</span><input onChange={(event) => setBaseURL(event.target.value)} placeholder={providerDefaults[kind].url} required type="url" value={baseURL} /></label>
+            <label><span>{providerDefaults[kind].credential}</span><input autoComplete="off" maxLength={4096} onChange={(event) => setToken(event.target.value)} required type="password" value={token} /><small>Encrypted before it is stored.</small></label>
+            <div className="form-actions gap-2"><button className="button" onClick={() => setShowForm(false)} type="button">Cancel</button><StatefulButton active={create.isPending} activeContent={<><WorkingIcon active /> Testing...</>} className="button button--primary" disabled={create.isPending} idleContent="Test and add" type="submit" /></div>
+          </form>
+        </DetailDialog>
 
         <section className="panel" aria-labelledby="server-list-title">
           <div className="panel-heading"><h2 id="server-list-title">Connected servers</h2><span>{connections.length}</span></div>

@@ -15,7 +15,7 @@ type CredentialsFormProps = {
 
 export function CredentialsForm({
   action,
-  initialUsername = "operator",
+  initialUsername = "",
   confirmPassword = false,
   busy,
   error,
