@@ -29,8 +29,8 @@ export function SuggestedAccountLinks({ suggestion, controls, busy, nameTaken = 
 
   return <span aria-label={`${suggestion.dismissed ? "Hidden suggestion" : "Suggested links, not linked"}: ${accounts}`} className={`people-table__account people-table__account--proposed${suggestion.dismissed ? " people-table__account--hidden" : ""}`} role="group">
     {suggestion.dismissed ? <button aria-label={dismissing ? "Restoring suggestion" : restoreLabel} className="people-table__accept" disabled={busy} onClick={() => controls.onDismiss(suggestion.fingerprint, false)} title={restoreLabel} type="button">{dismissing ? <WorkingIcon active /> : <RotateCcw aria-hidden="true" />}</button> : <button aria-label={approving ? "Linking suggested accounts" : approveLabel} className="people-table__accept" disabled={busy || nameTaken || !name.trim()} onClick={() => controls.onApprove(suggestion.fingerprint, name)} title={approveLabel} type="button">{approving ? <WorkingIcon active /> : <Check aria-hidden="true" />}</button>}
-    <span className="people-table__suggested-accounts">{suggestion.accounts.map((account) => <span className="people-table__suggested-account" key={account.id}><AccountChipContent account={account} /></span>)}</span>
     {!suggestion.dismissed && <button aria-label={dismissing ? "Hiding suggestion" : dismissLabel} className="people-table__dismiss" disabled={busy} onClick={() => controls.onDismiss(suggestion.fingerprint, true)} title={dismissLabel} type="button">{dismissing ? <WorkingIcon active /> : <X aria-hidden="true" />}</button>}
+    <span className="people-table__suggested-accounts">{suggestion.accounts.map((account) => <span className="people-table__suggested-account" key={account.id}><AccountChipContent account={account} /></span>)}</span>
   </span>;
 }
 
