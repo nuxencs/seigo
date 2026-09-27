@@ -32,6 +32,7 @@ func main() {
 		os.Exit(1)
 	}
 	logger = logger.Level(applicationConfig.LogLevel)
+	logBuild(logger)
 	if err := run(logger, applicationConfig, os.Args[1:]...); err != nil {
 		logger.Error().Err(err).Msg("seigo stopped")
 		os.Exit(1)

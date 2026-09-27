@@ -46,6 +46,12 @@ The repository contains two GitHub Actions workflows:
   checksums for Linux, macOS, and Windows on AMD64 and ARM64. A separate job publishes
   the Docker image to GHCR for Linux AMD64 and ARM64.
 
+Release binaries and images include their version and commit in startup logs.
+Local Go builds use the embedded Git revision when available. For local Docker
+builds, pass `VERSION` and `COMMIT` as shown in the
+[installation guide](installation.md#build-the-docker-image), because the Docker
+context excludes Git metadata.
+
 The release jobs use the repository's `GITHUB_TOKEN` with release and package write
 permissions. No GoReleaser Pro license is needed. Create the GitHub repository and
 push the source before these workflows can run. A tagged release is also required

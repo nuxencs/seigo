@@ -15,7 +15,9 @@ until the first release is available.
 Install Docker and open a terminal in the seigo source directory. Build the image:
 
 ```sh
-docker build -t seigo:local .
+docker build -t seigo:local \
+  --build-arg VERSION="$(git describe --tags --always --dirty)" \
+  --build-arg COMMIT="$(git rev-parse HEAD)" .
 ```
 
 Run it with a persistent named volume:

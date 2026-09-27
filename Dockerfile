@@ -9,12 +9,14 @@ COPY web ./web
 RUN bun run build
 
 FROM golang:1.27-alpine AS backend
+ARG VERSION=dev
+ARG COMMIT=unknown
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /src/internal/webui/dist ./internal/webui/dist
-RUN mkdir -p /out/data && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/seigo ./cmd/seigo
+RUN mkdir -p /out/data && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" -o /out/seigo ./cmd/seigo
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --chown=nonroot:nonroot --from=backend /out/data /data
