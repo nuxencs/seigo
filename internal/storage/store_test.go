@@ -434,6 +434,56 @@ func testConnectionAndPeopleStore(t *testing.T, store *Store, now time.Time) {
 		syncView.Plans[0].MutationCount != 1 || len(syncView.Plans[0].Mutations) != 0 || len(syncView.Observations) != 1 {
 		t.Fatalf("SyncView() = %#v, %v", syncView, err)
 	}
+	t.Run("playback ordering and conflict lookup", func(t *testing.T) {
+		action := observation
+		action.ID, action.Fingerprint = "precise-action", "precise-action"
+		action.ExplicitAction = true
+		action.ObservedAt = now.Add(100 * time.Nanosecond)
+		if _, err := store.RecordObservation(t.Context(), action); err != nil {
+			t.Fatal(err)
+		}
+		outbound := action
+		outbound.ID, outbound.Fingerprint, outbound.EventKind = "precise-outbound", "precise-outbound", "outbound"
+		outbound.ExplicitAction = false
+		outbound.Playback.Status = providers.PlaybackWatched
+		outbound.ObservedAt = now.Add(200 * time.Nanosecond)
+		if _, err := store.RecordObservation(t.Context(), outbound); err != nil {
+			t.Fatal(err)
+		}
+		latest, err := store.LatestObservedBySource(t.Context())
+		if err != nil || !latest[action.AccountItemID].ObservedAt.Equal(action.ObservedAt) {
+			t.Fatalf("observation precision lost: %+v, %v", latest, err)
+		}
+		for _, test := range []struct {
+			since time.Time
+			want  bool
+		}{{action.ObservedAt, true}, {now.Add(300 * time.Nanosecond), false}} {
+			matched, err := store.RecentOutboundMatch(t.Context(), action.AccountItemID, outbound.Playback, test.since)
+			if err != nil || matched != test.want {
+				t.Fatalf("echo since %s = %t, %v", test.since, matched, err)
+			}
+		}
+		explicit, err := store.LatestExplicitObservations(t.Context(), action.PersonID, action.CanonicalID, 12)
+		if err != nil || len(explicit) != 0 {
+			t.Fatalf("superseded action still competes: %+v, %v", explicit, err)
+		}
+		action.ID, action.Fingerprint, action.ObservedAt = "new-action", "new-action", now.Add(300*time.Nanosecond)
+		if _, err := store.RecordObservation(t.Context(), action); err != nil {
+			t.Fatal(err)
+		}
+		explicit, err = store.LatestExplicitObservations(t.Context(), action.PersonID, action.CanonicalID, 12)
+		if err != nil || len(explicit) != 1 || explicit[0].ID != action.ID {
+			t.Fatalf("new action missing: %+v, %v", explicit, err)
+		}
+		conflict := syncdomain.Conflict{ID: "lookup-conflict", PersonID: action.PersonID, CanonicalID: action.CanonicalID, Left: observation, Right: action, CreatedAt: now}
+		if err := store.CreatePlaybackConflict(t.Context(), conflict); err != nil {
+			t.Fatal(err)
+		}
+		open, err := store.OpenPlaybackConflict(t.Context(), action.PersonID, action.CanonicalID)
+		if err != nil || open.ID != conflict.ID {
+			t.Fatalf("open conflict lookup = %+v, %v", open, err)
+		}
+	})
 	if err := store.UpdateLibraryEnabled(context.Background(), connection.ID, "library-1", false); err != nil {
 		t.Fatalf("UpdateLibraryEnabled() error = %v", err)
 	}

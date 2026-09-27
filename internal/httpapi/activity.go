@@ -15,14 +15,15 @@ import (
 )
 
 type activityItem struct {
-	ID          string    `json:"id"`
-	Kind        string    `json:"kind"`
-	State       string    `json:"state"`
-	Title       string    `json:"title"`
-	Detail      string    `json:"detail"`
-	Diagnostic  string    `json:"diagnostic,omitempty"`
-	At          time.Time `json:"at"`
-	PersonID    string    `json:"person_id,omitempty"`
+	Facts       []activityFact `json:"facts,omitempty"`
+	ID          string         `json:"id"`
+	Kind        string         `json:"kind"`
+	State       string         `json:"state"`
+	Title       string         `json:"title"`
+	Detail      string         `json:"detail"`
+	Diagnostic  string         `json:"diagnostic,omitempty"`
+	At          time.Time      `json:"at"`
+	PersonID    string         `json:"person_id,omitempty"`
 	sourceID    string
 	canonicalID string
 	titleSuffix string
@@ -164,9 +165,9 @@ func (server *Server) activityFeed(request *http.Request, query activityQuery) (
 				verb = "was synced as"
 				state = "write"
 			}
-			detail := strings.Join(nonEmptyStrings(personByID[observation.PersonID], string(observation.ProviderKind), observation.Provenance), " · ")
+			detail := strings.Join(nonEmptyStrings(personByID[observation.PersonID], string(observation.ProviderKind), playbackReason(observation.Provenance)), " · ")
 			items = append(items, activityItem{
-				ID: observation.ID, Kind: "playback", State: state,
+				ID: observation.ID, Kind: "playback", State: state, Facts: playbackFacts(observation), Diagnostic: observation.Provenance,
 				Title:  "Matched media " + verb + " " + strings.ReplaceAll(string(observation.Playback.Status), "_", " "),
 				Detail: detail, At: observation.ObservedAt, PersonID: observation.PersonID,
 				sourceID: observation.AccountItemID, canonicalID: observation.CanonicalID,
@@ -192,17 +193,7 @@ func (server *Server) activityFeed(request *http.Request, query activityQuery) (
 			if query.Kind == "conflict" && run.State != "degraded" && run.State != "failed" {
 				continue
 			}
-			detail := fmt.Sprintf("%s, %s needing attention", activityCount(run.Writes, "change"), activityCount(run.Conflicts, "item"))
-			diagnostic := ""
-			if run.ErrorMessage != "" {
-				detail = "Some servers could not be synchronized. seigo will retry automatically."
-				diagnostic = run.ErrorMessage
-			}
-			items = append(items, activityItem{
-				ID: run.ID, Kind: "run", State: run.State,
-				Title:  "Sync check " + strings.ReplaceAll(run.State, "_", " "),
-				Detail: detail, Diagnostic: diagnostic, At: run.StartedAt,
-			})
+			items = append(items, runActivity(run))
 		}
 	}
 	sort.Slice(items, func(left, right int) bool {
@@ -321,8 +312,8 @@ func (server *Server) storedActivityFeed(ctx context.Context, query activityQuer
 			}
 			suffix := " " + verb + " " + strings.ReplaceAll(string(observation.Playback.Status), "_", " ")
 			page.Items = append(page.Items, activityItem{
-				ID: observation.ID, Kind: "playback", State: state, Title: "Matched media" + suffix,
-				Detail: strings.Join(nonEmptyStrings(personByID[observation.PersonID], string(observation.ProviderKind), observation.Provenance), " · "),
+				ID: observation.ID, Kind: "playback", State: state, Facts: playbackFacts(observation), Diagnostic: observation.Provenance, Title: "Matched media" + suffix,
+				Detail: strings.Join(nonEmptyStrings(personByID[observation.PersonID], string(observation.ProviderKind), playbackReason(observation.Provenance)), " · "),
 				At:     reference.At, PersonID: observation.PersonID, sourceID: observation.AccountItemID,
 				canonicalID: observation.CanonicalID, titleSuffix: suffix,
 			})
@@ -342,16 +333,7 @@ func (server *Server) storedActivityFeed(ctx context.Context, query activityQuer
 			if !ok {
 				continue
 			}
-			detail := fmt.Sprintf("%s, %s needing attention", activityCount(run.Writes, "change"), activityCount(run.Conflicts, "item"))
-			diagnostic := ""
-			if run.ErrorMessage != "" {
-				detail = "Some servers could not be synchronized. seigo will retry automatically."
-				diagnostic = run.ErrorMessage
-			}
-			page.Items = append(page.Items, activityItem{
-				ID: run.ID, Kind: "run", State: run.State, Title: "Sync check " + strings.ReplaceAll(run.State, "_", " "),
-				Detail: detail, Diagnostic: diagnostic, At: reference.At,
-			})
+			page.Items = append(page.Items, runActivity(run))
 		}
 	}
 	if err := server.enrichActivityTitles(ctx, &page); err != nil {
@@ -380,6 +362,7 @@ func (server *Server) enrichActivityTitles(ctx context.Context, page *activityPa
 	if err != nil {
 		return err
 	}
+	itemBySource := make(map[string]inventory.AccountItem, len(inventoryItems))
 	titleBySource := make(map[string]string, len(inventoryItems))
 	titleByCanonical := make(map[string]string, len(inventoryItems))
 	for _, item := range inventoryItems {
@@ -387,6 +370,7 @@ func (server *Server) enrichActivityTitles(ctx context.Context, page *activityPa
 		if item.MediaType == "episode" && item.SeriesTitle != "" {
 			title = fmt.Sprintf("%s S%02dE%02d", item.SeriesTitle, item.SeasonNumber, item.EpisodeNumber)
 		}
+		itemBySource[item.ID] = item
 		titleBySource[item.ID] = title
 		if item.CanonicalID != "" {
 			titleByCanonical[item.CanonicalID] = title
@@ -396,6 +380,10 @@ func (server *Server) enrichActivityTitles(ctx context.Context, page *activityPa
 		item := &page.Items[index]
 		if item.titleSuffix == "" {
 			continue
+		}
+		if source, ok := itemBySource[item.sourceID]; ok && item.Kind == "playback" {
+			item.Facts = append([]activityFact{{"Person", source.PersonName}, {"Account", source.AccountName}, {"Server", source.ConnectionName}}, item.Facts...)
+			item.Detail = strings.Join(nonEmptyStrings(source.PersonName, source.ConnectionName, source.AccountName, playbackReason(item.Diagnostic)), " · ")
 		}
 		item.Title = firstActivityLabel(titleBySource[item.sourceID], titleByCanonical[item.canonicalID], "Matched media") + item.titleSuffix
 	}

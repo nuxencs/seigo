@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nuxencs/seigo/internal/connections"
+	"github.com/nuxencs/seigo/internal/logging"
 	"github.com/nuxencs/seigo/internal/people"
 	"github.com/nuxencs/seigo/internal/providers"
 	"github.com/rs/zerolog"
@@ -25,6 +26,8 @@ type Repository interface {
 	ListAccountItems(context.Context) ([]AccountItem, error)
 	ListServerItems(context.Context) ([]ServerItem, error)
 	ListManualMatches(context.Context) ([]ManualLink, error)
+	ListMatchDismissals(context.Context) ([]ManualLink, error)
+	SetMatchDismissed(context.Context, string, string, bool, time.Time) error
 	ReplaceMatchResults(context.Context, MatchResult) error
 	CreateManualMatch(context.Context, string, string, time.Time) error
 	InventoryView(context.Context) (View, error)
@@ -44,6 +47,7 @@ type Service struct {
 	providers   *providers.Registry
 	logger      zerolog.Logger
 	now         func() time.Time
+	matchMu     sync.Mutex
 	scanMu      sync.RWMutex
 	scanStatus  ScanStatus
 	scanIssues  []ScanIssue
@@ -144,13 +148,29 @@ func (service *Service) Lookup(ctx context.Context, request LookupRequest) ([]Ac
 	return service.repository.LookupAccountItems(ctx, request)
 }
 
-func (service *Service) RefreshPlayback(ctx context.Context, request PlaybackRefreshRequest) (bool, error) {
+func (service *Service) RefreshPlayback(ctx context.Context, request PlaybackRefreshRequest) (result PlaybackRefreshResult, refreshErr error) {
+	started := time.Now()
+	metrics := providers.NewRequestMetrics()
+	ctx = providers.WithRequestMetrics(ctx, metrics)
+	defer func() {
+		logger := logging.FromContext(ctx, service.logger)
+		event := logger.Info()
+		if refreshErr != nil {
+			event = logger.Warn().Err(refreshErr)
+		}
+		snapshot := metrics.Snapshot()
+		event.Str("connection_id", request.ConnectionID).Str("provider", string(result.ProviderKind)).
+			Bool("updated", result.Updated).Str("reason", result.Reason).
+			Int("provider_requests", snapshot.Requests).Int64("provider_response_bytes", snapshot.ResponseBytes).
+			Int64("duration_ms", time.Since(started).Milliseconds()).Msg("playback refresh completed")
+	}()
+	result.Reason = "incomplete_hint"
 	if request.ConnectionID == "" || request.RemoteItemID == "" {
-		return false, nil
+		return result, nil
 	}
 	connectionList, err := service.connections.List(ctx)
 	if err != nil {
-		return false, err
+		return result, err
 	}
 	var selectedConnection *connections.Connection
 	for index := range connectionList {
@@ -159,9 +179,11 @@ func (service *Service) RefreshPlayback(ctx context.Context, request PlaybackRef
 			break
 		}
 	}
+	result.Reason = "connection_not_found"
 	if selectedConnection == nil {
-		return false, nil
+		return result, nil
 	}
+	result.ProviderKind = selectedConnection.Kind
 	var selectedAccount *connections.RemoteAccount
 	for index := range selectedConnection.Accounts {
 		account := &selectedConnection.Accounts[index]
@@ -177,29 +199,41 @@ func (service *Service) RefreshPlayback(ctx context.Context, request PlaybackRef
 				continue
 			}
 			if selectedAccount != nil {
-				return false, nil
+				result.Reason = "ambiguous_account"
+				return result, nil
 			}
 			selectedAccount = account
 		}
 	}
+	result.Reason = "account_not_found"
 	if selectedAccount == nil {
-		return false, nil
+		return result, nil
 	}
+	result.Reason = "provider_error"
 	connection, account, endpoint, err := service.connections.InventoryAccess(ctx, selectedAccount.ID)
 	if err != nil {
-		return false, err
+		return result, err
 	}
 	reader, err := service.providers.PlaybackReader(connection.Kind)
 	if err != nil {
-		return false, err
+		return result, err
 	}
 	playback, found, err := reader.ReadPlayback(ctx, providers.PlaybackReadRequest{
 		Endpoint: endpoint, AccountRemoteID: account.RemoteID, RemoteItemID: request.RemoteItemID,
 	})
-	if err != nil || !found {
-		return false, err
+	if err != nil {
+		return result, err
 	}
-	return service.repository.UpdateAccountPlayback(ctx, account.ID, connection.ID, request.RemoteItemID, playback)
+	result.Reason = "provider_item_not_found"
+	if !found {
+		return result, nil
+	}
+	result.Updated, err = service.repository.UpdateAccountPlayback(ctx, account.ID, connection.ID, request.RemoteItemID, playback)
+	result.Reason = "item_not_in_inventory"
+	if result.Updated {
+		result.Reason = "updated"
+	}
+	return result, err
 }
 
 func (service *Service) RecentConflicts(ctx context.Context, limit int) ([]Candidate, error) {
@@ -231,7 +265,8 @@ const (
 func (service *Service) scanAcquired(ctx context.Context, output scanOutput) (view View, playbackView PlaybackView, scanErr error) {
 	scanStartedAt := time.Now()
 	mode := output.String()
-	service.logger.Info().Str("mode", mode).Msg("inventory scan started")
+	logger := logging.FromContext(ctx, service.logger)
+	logger.Info().Str("mode", mode).Msg("inventory scan started")
 	providerMetrics := providers.NewRequestMetrics()
 	ctx = providers.WithRequestMetrics(ctx, providerMetrics)
 	var providerDuration, persistenceDuration, matchDuration, viewDuration time.Duration
@@ -251,17 +286,23 @@ func (service *Service) scanAcquired(ctx context.Context, output scanOutput) (vi
 		service.scanIssues = append([]ScanIssue(nil), issues...)
 		service.scanMu.Unlock()
 		requestMetrics := providerMetrics.Snapshot()
-		event := service.logger.Info()
+		event := logger.Info()
 		message := "inventory scan completed"
+		state := "completed"
 		if scanErr != nil {
-			event = service.logger.Error().Err(scanErr)
+			event = logger.Error().Err(scanErr)
 			message = "inventory scan failed"
+			state = "failed"
 		}
 		if len(issues) > 0 {
-			event.Str("issue_summary", scanIssueSummary(issues))
+			if scanErr == nil {
+				event = logger.Warn()
+				state = "degraded"
+			}
+			event.Str("issue_summary", SummarizeIssues(issues))
 		}
 		event.
-			Str("mode", mode).
+			Str("mode", mode).Str("state", state).
 			Int64("duration_ms", time.Since(scanStartedAt).Milliseconds()).
 			Int64("provider_read_total_ms", providerDuration.Milliseconds()).
 			Int64("provider_request_total_ms", requestMetrics.RequestDuration.Milliseconds()).
@@ -365,26 +406,6 @@ func (output scanOutput) String() string {
 	}
 }
 
-func scanIssueSummary(issues []ScanIssue) string {
-	seen := make(map[string]bool, len(issues))
-	messages := make([]string, 0, min(len(issues), 3))
-	for _, issue := range issues {
-		message := issue.Message
-		if issue.ConnectionName != "" {
-			message = issue.ConnectionName + ": " + message
-		}
-		if message == "" || seen[message] {
-			continue
-		}
-		seen[message] = true
-		messages = append(messages, message)
-		if len(messages) == 3 {
-			break
-		}
-	}
-	return strings.Join(messages, "; ")
-}
-
 // PlaybackView returns one person's playback state, or all people when personID is empty.
 func (service *Service) PlaybackView(ctx context.Context, personID string) (PlaybackView, error) {
 	return service.repository.PlaybackInventory(ctx, personID)
@@ -403,6 +424,9 @@ func (service *Service) Approve(ctx context.Context, candidateID string) (View, 
 		return View{}, ErrCandidateNotFound
 	}
 	left, right := orderedPair(selected.LeftID, selected.RightID)
+	if err := service.repository.SetMatchDismissed(ctx, left, right, false, service.now().UTC()); err != nil {
+		return View{}, err
+	}
 	if err := service.repository.CreateManualMatch(ctx, left, right, service.now().UTC()); err != nil {
 		return View{}, fmt.Errorf("approve match: %w", err)
 	}
@@ -412,7 +436,24 @@ func (service *Service) Approve(ctx context.Context, candidateID string) (View, 
 	return service.repository.InventoryView(ctx)
 }
 
+func (service *Service) SetDismissed(ctx context.Context, candidateID string, dismissed bool) error {
+	selected, found, err := service.repository.MatchCandidate(ctx, candidateID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrCandidateNotFound
+	}
+	left, right := orderedPair(selected.LeftID, selected.RightID)
+	if err := service.repository.SetMatchDismissed(ctx, left, right, dismissed, service.now().UTC()); err != nil {
+		return err
+	}
+	return service.rebuildMatches(ctx)
+}
+
 func (service *Service) rebuildMatches(ctx context.Context) error {
+	service.matchMu.Lock()
+	defer service.matchMu.Unlock()
 	items, err := service.repository.ListServerItems(ctx)
 	if err != nil {
 		return fmt.Errorf("list inventory for matching: %w", err)
@@ -421,7 +462,11 @@ func (service *Service) rebuildMatches(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list manual matches: %w", err)
 	}
-	result := Match(items, manual, true)
+	dismissed, err := service.repository.ListMatchDismissals(ctx)
+	if err != nil {
+		return fmt.Errorf("list dismissed matches: %w", err)
+	}
+	result := MatchWithDismissals(items, manual, dismissed, true)
 	sort.Slice(result.Decisions, func(left, right int) bool {
 		return result.Decisions[left].ServerItemID < result.Decisions[right].ServerItemID
 	})

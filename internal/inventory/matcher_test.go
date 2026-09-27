@@ -228,3 +228,19 @@ func withStorageGroup(item ServerItem, group string) ServerItem {
 	item.StorageGroup = group
 	return item
 }
+
+func TestDismissedPairsStaySeparateWithNewEvidenceAndIndirectMatches(t *testing.T) {
+	items := []ServerItem{
+		{ID: "a", ConnectionID: "one", MediaType: providers.MediaMovie, Title: "Arrival", NormalizedTitle: "arrival", Year: 2016, DirectIDs: []providers.ProviderID{{Namespace: "imdb", Value: "same"}}},
+		{ID: "b", ConnectionID: "two", MediaType: providers.MediaMovie, Title: "Arrival", NormalizedTitle: "arrival", Year: 2016, DirectIDs: []providers.ProviderID{{Namespace: "imdb", Value: "same"}}},
+		{ID: "c", ConnectionID: "three", MediaType: providers.MediaMovie, Title: "Arrival", NormalizedTitle: "arrival", Year: 2016, DirectIDs: []providers.ProviderID{{Namespace: "imdb", Value: "same"}}},
+	}
+	result := MatchWithDismissals(items, nil, []ManualLink{{LeftID: "a", RightID: "c"}}, true)
+	if result.Decisions[0].CanonicalID == result.Decisions[2].CanonicalID || len(result.Candidates) != 1 {
+		t.Fatalf("dismissed pair matched: %+v", result)
+	}
+	restored := Match(items, nil, true)
+	if restored.Decisions[0].CanonicalID != restored.Decisions[2].CanonicalID {
+		t.Fatal("restored pair did not use new evidence")
+	}
+}

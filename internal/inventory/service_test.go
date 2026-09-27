@@ -253,7 +253,7 @@ func TestScanContinuesWhenOneServerIsUnavailable(t *testing.T) {
 	}
 	if output := logs.String(); !strings.Contains(output, `"message":"inventory scan started"`) ||
 		!strings.Contains(output, `"message":"inventory scan completed"`) || !strings.Contains(output, `"mode":"full"`) ||
-		!strings.Contains(output, `"issue_summary":"Offline:`) || !strings.Contains(output, `server is offline`) {
+		!strings.Contains(output, `"level":"warn"`) || !strings.Contains(output, `"state":"degraded"`) || !strings.Contains(output, `"issue_summary":"Offline:`) || !strings.Contains(output, `server is offline`) {
 		t.Fatalf("inventory lifecycle logs = %q", output)
 	}
 }
@@ -294,8 +294,8 @@ func TestRefreshPlaybackUpdatesOneKnownAccountItem(t *testing.T) {
 	updated, err := service.RefreshPlayback(ctx, inventory.PlaybackRefreshRequest{
 		ConnectionID: connection.ID, AccountRemoteID: "alex", RemoteItemID: "arrival",
 	})
-	if err != nil || !updated {
-		t.Fatalf("RefreshPlayback() = %t, %v", updated, err)
+	if err != nil || !updated.Updated {
+		t.Fatalf("RefreshPlayback() = %+v, %v", updated, err)
 	}
 	items, err := store.ListAccountItems(ctx)
 	if err != nil || len(items) != 1 || items[0].Playback.Status != providers.PlaybackWatched {

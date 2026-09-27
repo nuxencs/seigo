@@ -25,15 +25,21 @@
 
 ## Webhooks
 
-Create a separate URL for every server in its server dialog. Treat the full URL as a secret. Playback payloads that identify a known account and item use a targeted state read. This avoids a full catalog scan. Unknown, incomplete, library, and combined events use the full scan path, so provider payload differences cannot bypass matching and conflict rules.
+Create a separate URL for every server in its server dialog. Treat the full URL as a secret. Playback payloads that identify a known account and item use a targeted state read. Queued events for different known items stay in one targeted batch. Library events, incomplete payloads, and failed item lookups use a full scan. The check details in Activity and the logs identify the fallback reason.
+
+Playback events for a known account are ignored when that account is unlinked, its Person has fewer than two linked accounts, or initial sync is incomplete. These events do not start checks or create activity. Plex identifies the account by its display name. Jellyfin and Emby can provide the account ID. Events with missing, unknown, or ambiguous account identity keep the full-scan fallback so updates are not silently lost. Library events still request a scan.
+
+Seigo batches routine playback start, resume, and progress events for each account and item. The first event waits up to one minute. Repeated arrivals adjust the window to twice their average interval, between 30 seconds and two minutes from the first event. Pause, stop, watched, and manual watch-state changes process immediately and flush pending progress for that item. Each refresh reads the provider's current state, not an earlier webhook position.
+
+Plex provides play, resume, pause, stop, and watched events. It does not document a periodic progress webhook. Jellyfin's Webhook plugin can send frequent `PlaybackProgress` and `UserDataSaved` events. Keep stop notifications enabled. Polling still recovers state when a client disconnects without a final event.
 
 Plex sends the required account and item fields in its standard multipart webhook payload. For Jellyfin or Emby, use this JSON body in the webhook template:
 
 ```json
-{"NotificationType":"{{NotificationType}}","UserId":"{{UserId}}","ItemId":"{{ItemId}}","ItemType":"{{ItemType}}"}
+{"NotificationType":"{{NotificationType}}","SaveReason":"{{SaveReason}}","UserId":"{{UserId}}","ItemId":"{{ItemId}}","ItemType":"{{ItemType}}"}
 ```
 
-Enable playback notifications for the users that seigo maps. Scheduled polling and full reconciliation remain the correctness fallback.
+Enable playback notifications for the users that seigo maps. Include `SaveReason` so Seigo can batch progress saves while processing manual watch-state changes immediately. Existing templates without that field still work, but all `UserDataSaved` events process immediately. Scheduled polling and full reconciliation remain the recovery path.
 
 Rotating a URL invalidates the previous URL immediately. Replace it in the provider before relying on the webhook. Polling and scheduled full scans remain active during the change.
 

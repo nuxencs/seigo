@@ -1,5 +1,5 @@
 import { DetailButton } from "../components/DetailButton";
-import { Button } from "../components/Button";
+import { Button, IconButton } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { PageHeader } from "../components/PageHeader";
 import { InlineMessage } from "../components/InlineMessage";
@@ -7,7 +7,7 @@ import { PanelHeader } from "../components/PanelHeader";
 import { StatusLabel } from "../components/StatusLabel";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, Check, CheckCircle2, CircleOff, Film, Library, Lightbulb, ScanSearch, Search, Tv2 } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, CircleOff, Film, Library, Lightbulb, ScanSearch, Search, Tv2, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { MatchDetailDialog } from "../components/MatchDetailDialog";
 import { LoadingSkeleton, MatchTableSkeletonRows } from "../components/LoadingSkeleton";
@@ -33,11 +33,11 @@ import { useToast } from "../lib/toast-context";
 import { matchesRoute } from "../router";
 
 const emptyView: InventoryView = {
-  summary: { items: 0, copies: 0, matched: 0, matched_copies: 0, suggested: 0, conflicts: 0, unmatched: 0 },
+  summary: { items: 0, copies: 0, matched: 0, matched_copies: 0, suggested: 0, conflicts: 0, dismissed: 0, unmatched: 0 },
   items: [], groups: [], candidates: [], pagination: { offset: 0, limit: 50, total: 0 }, scan: { state: "idle" },
 };
 
-const candidateViews = new Set<InventoryPageView>(["review", "conflict", "suggested"]);
+const candidateViews = new Set<InventoryPageView>(["review", "conflict", "suggested", "dismissed"]);
 
 export function MatchesPage() {
   const queryClient = useQueryClient();
@@ -101,9 +101,19 @@ export function MatchesPage() {
   const approve = useMutation({
     mutationFn: (candidate: MatchCandidate) => api.approveMatchCandidate(candidate.id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["inventory"] });
-      await queryClient.invalidateQueries({ queryKey: ["inventory-summary"] });
+      await refreshAfterInventoryScan(queryClient);
+      await queryClient.invalidateQueries({ queryKey: ["activity"] });
       pushToast("Match approved.");
+    },
+    onError: (error) => pushToast(error.message, { tone: "error" }),
+  });
+
+  const dismiss = useMutation({
+    mutationFn: (candidate: MatchCandidate) => api.setMatchDismissed(candidate.id, !candidate.dismissed),
+    onSuccess: async (_, candidate) => {
+      await refreshAfterInventoryScan(queryClient);
+      await queryClient.invalidateQueries({ queryKey: ["activity"] });
+      pushToast(candidate.dismissed ? "Match restored for review." : "Match dismissed. You can restore it from the Dismissed tab.");
     },
     onError: (error) => pushToast(error.message, { tone: "error" }),
   });
@@ -144,9 +154,15 @@ export function MatchesPage() {
     previousScanState.current = scanStatus.state;
   }, [navigate, pushToast, queryClient, scanStatus.error, scanStatus.state, view.issues?.length, view.summary.items]);
 
+  useEffect(() => {
+    if (inventory.isFetching || inventory.isPlaceholderData || !inventory.data) return;
+    const lastPage = Math.max(1, Math.ceil(inventory.data.pagination.total / inventory.data.pagination.limit));
+    if (search.page > lastPage) void navigate({ search: (current) => ({ ...current, page: lastPage }), replace: true, resetScroll: false });
+  }, [inventory.data, inventory.isFetching, inventory.isPlaceholderData, navigate, search.page]);
+
   const scanRunning = scanStatus.state === "running";
   const scanRequestPending = scanRequests.length > 0;
-  const busy = scanRequestPending || scanRunning || approve.isPending;
+  const busy = scanRequestPending || scanRunning || approve.isPending || dismiss.isPending;
   const error = inventory.error?.message || summary.error?.message || "";
   const showingCandidates = candidateViews.has(selectedView);
 
@@ -175,10 +191,11 @@ export function MatchesPage() {
 
       {error && <InlineMessage tone="error">{error}</InlineMessage>}
 
-      <section className="summary-strip summary-strip--six summary-strip--views" aria-label="Match views">
+      <section className="summary-strip summary-strip--views" aria-label="Match views">
         <Link aria-current={selectedView === "review" ? "page" : undefined} className={`summary-link--review${selectedView === "review" ? " summary-link--active" : ""}`} search={{ view: "review", media: mediaType, query: search.query, page: 1 }} to="/matches"><AlertTriangle aria-hidden="true" /><span>Needs review</span><strong>{summaryValue(stableSummary && stableSummary.suggested + stableSummary.conflicts)}</strong></Link>
         <Link aria-current={selectedView === "conflict" ? "page" : undefined} className={`summary-link--conflict${selectedView === "conflict" ? " summary-link--active" : ""}`} search={{ view: "conflict", media: mediaType, query: search.query, page: 1 }} to="/matches"><CircleOff aria-hidden="true" /><span>Conflicts</span><strong>{summaryValue(stableSummary?.conflicts)}</strong></Link>
         <Link aria-current={selectedView === "suggested" ? "page" : undefined} className={`summary-link--suggested${selectedView === "suggested" ? " summary-link--active" : ""}`} search={{ view: "suggested", media: mediaType, query: search.query, page: 1 }} to="/matches"><Lightbulb aria-hidden="true" /><span>Suggested</span><strong>{summaryValue(stableSummary?.suggested)}</strong></Link>
+        <Link aria-current={selectedView === "dismissed" ? "page" : undefined} className={`summary-link--dismissed${selectedView === "dismissed" ? " summary-link--active" : ""}`} search={{ view: "dismissed", media: mediaType, query: search.query, page: 1 }} to="/matches"><X aria-hidden="true" /><span>Dismissed</span><strong>{summaryValue(stableSummary?.dismissed)}</strong></Link>
         <Link aria-current={selectedView === "unmatched" ? "page" : undefined} className={`summary-link--unmatched${selectedView === "unmatched" ? " summary-link--active" : ""}`} search={{ view: "unmatched", media: mediaType, query: search.query, page: 1 }} to="/matches"><ScanSearch aria-hidden="true" /><span>Unmatched</span><strong>{summaryValue(stableSummary?.unmatched)}</strong></Link>
         <Link aria-current={selectedView === "matched" ? "page" : undefined} className={`summary-link--matched${selectedView === "matched" ? " summary-link--active" : ""}`} search={{ view: "matched", media: mediaType, query: search.query, page: 1 }} title={stableSummary ? `${stableSummary.matched_copies} server items` : undefined} to="/matches"><CheckCircle2 aria-hidden="true" /><span>Matched media</span><strong>{summaryValue(stableSummary?.matched)}</strong></Link>
         <Link aria-current={selectedView === "all" ? "page" : undefined} className={`summary-link--all${selectedView === "all" ? " summary-link--active" : ""}`} search={{ view: "all", media: mediaType, query: search.query, page: 1 }} title={stableSummary ? `${stableSummary.copies} server items` : undefined} to="/matches"><Library aria-hidden="true" /><span>All media</span><strong>{summaryValue(stableSummary?.items)}</strong></Link>
@@ -191,10 +208,11 @@ export function MatchesPage() {
 
       {showingCandidates && (inventory.isPending || summary.isPending || view.summary.copies > 0) && (
         <section aria-busy={inventory.isFetching} className="panel" aria-labelledby="review-title">
-          <PanelHeader id="review-title" title={<>{candidateHeading(selectedView)}</>} actions={<><span>{paginationRangeLabel(view.pagination)}</span></>} />
+          <PanelHeader id="review-title" title={<>{candidateHeading(selectedView)}</>} actions={<span>{paginationRangeLabel(view.pagination)}</span>} />
+          {selectedView === "dismissed" && <p className="panel-note">Dismissed pairs stay separate and do not need attention. Restore a pair to review it again.</p>}
           {inventory.isPending ? <LoadingSkeleton count={5} label="Loading matches" variant="review" /> : view.candidates.length === 0 ? (
             <EmptyState action={selectedView === "review" && view.summary.unmatched > 0 && <Button size="compact" onClick={() => changeView("unmatched")} type="button">View unmatched</Button>} description={emptyCandidateMessage(selectedView, mediaType)} />
-          ) : <div className="review-list">{view.candidates.map((candidate) => <CandidateRow candidate={candidate} busy={busy} key={candidate.id} onApprove={(value) => approve.mutate(value)} onInspect={setSelectedCandidate} />)}</div>}
+          ) : <div className="review-list">{view.candidates.map((candidate) => <CandidateRow candidate={candidate} busy={busy} key={candidate.id} onApprove={(value) => approve.mutate(value)} onDismiss={(value) => dismiss.mutate(value)} onInspect={setSelectedCandidate} />)}</div>}
           <PaginationBar fetching={inventory.isFetching} onPage={changePage} page={search.page} pagination={view.pagination} />
         </section>
       )}
@@ -246,15 +264,24 @@ function InventoryResultsTable({
 
 function summaryValue(value: number | undefined) { return value ?? "–"; }
 
-function candidateHeading(view: InventoryPageView) { return view === "conflict" ? "Conflicts" : view === "suggested" ? "Suggested matches" : "Needs review"; }
+function candidateHeading(view: InventoryPageView) { return view === "dismissed" ? "Dismissed matches" : view === "conflict" ? "Conflicts" : view === "suggested" ? "Suggested matches" : "Needs review"; }
 function itemHeading(view: InventoryPageView) { return view === "unmatched" ? "Unmatched items" : view === "matched" ? "Matched media groups" : "All media groups"; }
 function emptyCandidateMessage(view: InventoryPageView, mediaType: InventoryMediaType) {
   const media = mediaType === "all" ? "media" : mediaType === "movie" ? "movies" : "episodes";
-  return view === "conflict" ? `No ${media} have conflicting identities.` : view === "suggested" ? `No ${media} have suggested matches.` : `No ${media} need a match decision.`;
+  return view === "dismissed" ? "No dismissed matches match these filters." : view === "conflict" ? `No ${media} have conflicting identities.` : view === "suggested" ? `No ${media} have suggested matches.` : `No ${media} need a match decision.`;
 }
 
-function CandidateRow({ candidate, busy, onApprove, onInspect }: { candidate: MatchCandidate; busy: boolean; onApprove: (candidate: MatchCandidate) => void; onInspect: (candidate: MatchCandidate) => void }) {
-  return <article className="review-row"><StatusLabel state={candidate.status}>{candidate.status === "conflict" ? "Conflict" : "Suggested"}</StatusLabel><div><DetailButton onClick={() => onInspect(candidate)} type="button">{displayMediaTitle(candidate.left)}</DetailButton><small>{candidate.reason}</small></div><SourceComparison item={candidate.left} /><SourceComparison item={candidate.right} /><Button size="compact" disabled={busy} onClick={() => onApprove(candidate)} type="button"><Check aria-hidden="true" /> Approve</Button></article>;
+function CandidateRow({ candidate, busy, onApprove, onDismiss, onInspect }: { candidate: MatchCandidate; busy: boolean; onApprove: (candidate: MatchCandidate) => void; onDismiss: (candidate: MatchCandidate) => void; onInspect: (candidate: MatchCandidate) => void }) {
+  return <article className="review-row">
+    <StatusLabel state={candidate.dismissed ? "unmatched" : candidate.status}>{candidate.dismissed ? "Dismissed" : candidate.status === "conflict" ? "Conflict" : "Suggested"}</StatusLabel>
+    <div><DetailButton onClick={() => onInspect(candidate)} type="button">{displayMediaTitle(candidate.left)}</DetailButton><small>{candidate.reason}</small></div>
+    <SourceComparison item={candidate.left} /><SourceComparison item={candidate.right} />
+    <div className="review-row__actions">
+      {candidate.dismissed
+        ? <IconButton size="compact" label="Restore match" disabled={busy} onClick={() => onDismiss(candidate)}><Undo2 aria-hidden="true" /></IconButton>
+        : <><IconButton size="compact" label="Approve match" disabled={busy} onClick={() => onApprove(candidate)}><Check aria-hidden="true" /></IconButton><IconButton size="compact" label="Dismiss match" disabled={busy} onClick={() => onDismiss(candidate)}><X aria-hidden="true" /></IconButton></>}
+    </div>
+  </article>;
 }
 
 function SourceComparison({ item }: { item: ServerItem }) { return <div className="source-cell"><strong>{item.connection_name}</strong><span>{item.provider_kind}</span><code>{identityLabel(item)}</code></div>; }

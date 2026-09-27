@@ -105,12 +105,18 @@ type Conflict struct {
 }
 
 type ReconcileReport struct {
-	Observed  int                   `json:"observed"`
-	Writes    int                   `json:"writes"`
-	Active    int                   `json:"active"`
-	Failed    int                   `json:"failed"`
-	Conflicts int                   `json:"conflicts"`
-	Issues    []inventory.ScanIssue `json:"issues,omitempty"`
+	CheckedItems      int                   `json:"checked_items"`
+	NewConflicts      int                   `json:"new_conflicts"`
+	ExistingConflicts int                   `json:"existing_conflicts"`
+	ResolvedConflicts int                   `json:"resolved_conflicts"`
+	ScanMode          string                `json:"scan_mode,omitempty"`
+	FallbackReason    string                `json:"fallback_reason,omitempty"`
+	Observed          int                   `json:"observed"`
+	Writes            int                   `json:"writes"`
+	Active            int                   `json:"active"`
+	Failed            int                   `json:"failed"`
+	Conflicts         int                   `json:"conflicts"`
+	Issues            []inventory.ScanIssue `json:"issues,omitempty"`
 }
 
 type PlaybackRefreshHint struct {

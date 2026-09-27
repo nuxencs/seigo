@@ -112,7 +112,7 @@
   .health-meta dd { @apply m-0 text-[0.76rem] tabular-nums; }
 
   .summary-strip { @apply mb-4 grid grid-cols-3 rounded-control border border-line bg-surface shadow-summary; }
-  .summary-strip--six { @apply grid-cols-6; }
+  .summary-strip--views { @apply grid-cols-7; }
   .summary-strip > a, .summary-item { @apply grid min-h-[66px] grid-cols-[auto_1fr_auto] items-center gap-[0.65rem] px-[0.9rem] py-3 text-ink no-underline; }
   .summary-strip > a + a, .summary-item + .summary-item { @apply border-l border-line; }
   .summary-strip > a { @apply transition-colors duration-150 ease-out-seigo; }
@@ -207,6 +207,8 @@
   .provider-dot--emby { @apply bg-[#38a058]; }
 
   .review-row { @apply grid grid-cols-[78px_minmax(170px,1fr)_minmax(170px,1fr)_minmax(170px,1fr)_auto] items-center gap-[0.8rem] px-[0.9rem] py-3; }
+  .review-row__actions { @apply flex flex-wrap gap-2; }
+  .panel-note { @apply px-[0.9rem] py-3 text-ink-muted border-b border-line; }
   .review-row > .status-label { @apply min-w-[74px] justify-center; }
   .review-row > div > strong, .review-row > div > small, .source-cell > * { @apply block; }
   .source-cell code { @apply mt-[0.15rem] block; }

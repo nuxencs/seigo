@@ -32,7 +32,9 @@ A Person can have several **Send only** accounts. All linked accounts can supply
 
 ## 5. Review matching
 
-Select **Scan and match** on the Matches page. You can leave the page while the scan runs. Episodes match by a shared series ID plus season and episode coordinates. A comparable series-ID disagreement requires review. Direct episode IDs remain available for diagnostics but do not create or veto episode matches. If two servers expose the same files at the same full paths, place them in the same Shared storage group in their server dialogs. Exact paths in that group can resolve metadata conflicts. Title and year only create suggestions. Resolve remaining conflicts before synchronization.
+Select **Scan and match** on the Matches page. You can leave the page while the scan runs. Episodes match by a shared series ID plus season and episode coordinates. A comparable series-ID disagreement requires review. Direct episode IDs remain available for diagnostics but do not create or veto episode matches. If two servers expose the same files at the same full paths, place them in the same Shared storage group in their server dialogs. Exact paths in that group can resolve metadata conflicts. Title and year only create suggestions. Review remaining suggestions and conflicts before synchronization.
+
+Select **Approve match** (check icon) when both items are the same media. Select **Dismiss match** (cross icon) to keep them separate. Dismissed pairs leave **Needs review** and the global attention count. The decision applies to all People and stays in effect after later scans, even if match evidence changes. Open the **Dismissed** tab, then select **Restore match** (restore icon), to review a pair again. Restoring uses the current evidence, so an exact match can become automatic. Dismissal does not change either media server.
 
 ## 6. Preview the initial sync
 
@@ -40,7 +42,9 @@ Open Sync. Select the Person and the server account whose current state must see
 
 The apply operation does not change an item that is active on its destination server. The plan remains failed and retryable until all provider writes succeed and no destination item is active. A retry skips mutations that already succeeded.
 
-The starting server is used once. After initialization, no server remains authoritative. The newest explicit playback change normally wins. If the latest changes from two accounts disagree within two minutes, Seigo opens a conflict for review. Resolve the conflict on Sync to select the state that receiving accounts must use. Send-only accounts remain unchanged.
+The starting server is used once. After initialization, no server remains authoritative. The newest explicit playback change normally wins. If the latest changes from two accounts disagree within two minutes, Seigo opens a conflict for review. States written by Seigo do not count as new user actions.
+
+A later forward advance or completion can clear an old conflict automatically. Seigo checks that the other account has no newer competing state before it writes the advance. Rewinds, manual resets, and new competing changes still require review. For manual resolution on Sync, select the account to use. Seigo reads that account's current state before it applies the choice, so an old conflict cannot restore stale progress. The conflict remains open if a required destination is active or a write fails. Send-only accounts remain unchanged.
 
 ## 7. Enable automation
 
@@ -49,3 +53,9 @@ Open Settings. Keep the default 30-minute check and 24-hour full scan unless the
 If needed, enable problem notifications and add a generic webhook URL. The default sends an alert after three failed checks and sends a recovery message when synchronization works again.
 
 A working V1 setup is complete when Overview reports that automatic sync is working, Sync has an applied plan, and Settings shows successful checks.
+
+## 8. Inspect activity
+
+Open **Activity** or select an event in Overview. Check titles identify manual, scheduled, startup, retry, full reconciliation, and webhook runs. Open a check to see its trigger, webhook account and item when available, scan scope, duration, compared account items, observations, changes sent, deferred active destinations, failures, and playback conflict results. If a webhook needed a full scan, the details explain why. Older checks show only the information saved at the time.
+
+Open a playback event to inspect its Person, account, server, playback position, and reason. Technical details retain the diagnostic text for troubleshooting.

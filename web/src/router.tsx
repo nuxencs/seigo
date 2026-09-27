@@ -13,7 +13,7 @@ const authenticatedRoute = createRoute({
   component: lazyRouteComponent(() => import("./components/AppShell"), "AppShell"),
 });
 
-const inventoryViews = new Set<InventoryPageView>(["all", "review", "conflict", "suggested", "unmatched", "matched"]);
+const inventoryViews = new Set<InventoryPageView>(["all", "review", "conflict", "suggested", "dismissed", "unmatched", "matched"]);
 const inventoryMediaTypes = new Set<InventoryMediaType>(["all", "movie", "episode"]);
 
 export const matchesRoute = createRoute({

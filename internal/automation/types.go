@@ -60,7 +60,30 @@ func ValidateSettings(settings Settings) error {
 	return nil
 }
 
+type RunContext struct {
+	ConnectionName    string      `json:"connection_name,omitempty"`
+	Event             string      `json:"event,omitempty"`
+	WebhookEvents     int         `json:"webhook_events,omitzero"`
+	TargetedItems     int         `json:"targeted_items,omitzero"`
+	Targets           []RunTarget `json:"targets,omitempty"`
+	ScanMode          string      `json:"scan_mode,omitempty"`
+	FallbackReason    string      `json:"fallback_reason,omitempty"`
+	CheckedItems      int         `json:"checked_items"`
+	NewConflicts      int         `json:"new_conflicts"`
+	ExistingConflicts int         `json:"existing_conflicts"`
+	ResolvedConflicts int         `json:"resolved_conflicts"`
+	DurationMS        int64       `json:"duration_ms"`
+}
+
+type RunTarget struct {
+	Title   string `json:"title,omitempty"`
+	Server  string `json:"server"`
+	Account string `json:"account"`
+	ItemID  string `json:"item_id"`
+}
+
 type Run struct {
+	Context      RunContext `json:"context"`
 	ID           string     `json:"id"`
 	Trigger      Trigger    `json:"trigger"`
 	State        string     `json:"state"`

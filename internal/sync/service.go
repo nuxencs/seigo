@@ -40,6 +40,7 @@ type Repository interface {
 	CreatePlaybackConflict(context.Context, Conflict) error
 	PlaybackConflict(context.Context, string) (Conflict, error)
 	OpenConflictForCanonical(context.Context, string, string) (bool, error)
+	OpenPlaybackConflict(context.Context, string, string) (Conflict, error)
 	ResolvePlaybackConflict(context.Context, string, string, time.Time) error
 	PropagationState(context.Context, string) (string, error)
 	SavePropagation(context.Context, string, Observation, string, string, string, time.Time, *Observation) error
@@ -240,7 +241,7 @@ func (service *Service) Apply(ctx context.Context, planID string) (result Plan, 
 	if err := service.repository.SetPlanStatus(ctx, plan.ID, PlanApplying, now); err != nil {
 		return Plan{}, err
 	}
-	propagation := newPropagationRun(service, "initial_sync")
+	propagation := newPropagationRun(ctx, service, "initial_sync")
 	defer propagation.finish()
 	results := make([]mutationApplyResult, len(plan.Mutations))
 	propagation.parallel(len(plan.Mutations), func(index int) {

@@ -63,7 +63,7 @@ func (store *Store) RecordObservation(ctx context.Context, observation syncdomai
 func (store *Store) RecentOutboundMatch(ctx context.Context, accountItemID string, playback providers.Playback, since time.Time) (bool, error) {
 	query, args, err := store.builder.Select("COUNT(*)").From("playback_observations").Where(sq.Eq{
 		"account_item_id": accountItemID, "event_kind": "outbound", "playback_status": playback.Status,
-	}).Where(sq.GtOrEq{"observed_at_unix": since.Unix()}).
+	}).Where(sq.Gt{"recorded_at_unix_nano": since.UnixNano()}).
 		Where("ABS(position_ms - ?) <= ?", playback.PositionMS, 1_000).ToSql()
 	if err != nil {
 		return false, fmt.Errorf("build outbound echo query: %w", err)
@@ -76,9 +76,15 @@ func (store *Store) RecentOutboundMatch(ctx context.Context, accountItemID strin
 }
 
 func (store *Store) LatestExplicitObservations(ctx context.Context, personID, canonicalID string, limit int) ([]syncdomain.Observation, error) {
+	// A later observed or outbound state supersedes the account's older action.
 	query, args, err := store.observationSelect().Where(sq.Eq{
 		"person_id": personID, "canonical_id": canonicalID, "explicit_action": true,
-	}).OrderBy("action_at_unix DESC", "observed_at_unix DESC", "id DESC").Limit(uint64(limit)).ToSql()
+	}).Where(`NOT EXISTS (SELECT 1 FROM playback_observations newer
+		WHERE newer.person_id = playback_observations.person_id
+		AND newer.canonical_id = playback_observations.canonical_id
+		AND newer.remote_account_id = playback_observations.remote_account_id
+		AND newer.recorded_at_unix_nano > playback_observations.recorded_at_unix_nano)`).
+		OrderBy("action_at_unix DESC", "observed_at_unix DESC", "id DESC").Limit(uint64(limit)).ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build explicit observations query: %w", err)
 	}
@@ -158,6 +164,17 @@ func (store *Store) OpenPlaybackConflictCount(ctx context.Context) (int, error) 
 		return 0, fmt.Errorf("count open playback conflicts: %w", err)
 	}
 	return count, nil
+}
+
+func (store *Store) OpenPlaybackConflict(ctx context.Context, personID, canonicalID string) (syncdomain.Conflict, error) {
+	conflicts, err := store.listPlaybackConflicts(ctx, sq.Eq{"person_id": personID, "canonical_id": canonicalID, "status": "open"}, 1)
+	if err != nil {
+		return syncdomain.Conflict{}, err
+	}
+	if len(conflicts) == 0 {
+		return syncdomain.Conflict{}, syncdomain.ErrConflictNotFound
+	}
+	return conflicts[0], nil
 }
 
 func (store *Store) PlaybackConflict(ctx context.Context, conflictID string) (syncdomain.Conflict, error) {
@@ -320,7 +337,7 @@ func (store *Store) observationSelect() sq.SelectBuilder {
 	return store.builder.Select(
 		"id", "person_id", "canonical_id", "account_item_id", "remote_account_id", "provider_kind",
 		"event_kind", "playback_status", "position_ms", "duration_ms", "last_played_at_unix",
-		"observed_at_unix", "action_at_unix", "time_quality", "explicit_action", "provenance", "fingerprint",
+		"observed_at_unix", "action_at_unix", "time_quality", "explicit_action", "provenance", "fingerprint", "recorded_at_unix_nano",
 	).From("playback_observations")
 }
 
@@ -353,13 +370,13 @@ func scanObservation(row scanner) (syncdomain.Observation, error) {
 	var accountItemID sql.NullString
 	var providerKind, playbackStatus string
 	var lastPlayedAt sql.NullInt64
-	var observedAt, actionAt int64
+	var observedAt, actionAt, recordedAt int64
 	if err := row.Scan(
 		&observation.ID, &observation.PersonID, &observation.CanonicalID, &accountItemID,
 		&observation.RemoteAccountID, &providerKind, &observation.EventKind, &playbackStatus,
 		&observation.Playback.PositionMS, &observation.Playback.DurationMS, &lastPlayedAt,
 		&observedAt, &actionAt, &observation.TimeQuality, &observation.ExplicitAction,
-		&observation.Provenance, &observation.Fingerprint,
+		&observation.Provenance, &observation.Fingerprint, &recordedAt,
 	); err != nil {
 		return syncdomain.Observation{}, err
 	}
@@ -372,6 +389,9 @@ func scanObservation(row scanner) (syncdomain.Observation, error) {
 		observation.Playback.LastPlayedAt = time.Unix(lastPlayedAt.Int64, 0).UTC()
 	}
 	observation.ObservedAt = time.Unix(observedAt, 0).UTC()
+	if recordedAt != 0 {
+		observation.ObservedAt = time.Unix(0, recordedAt).UTC()
+	}
 	observation.ActionAt = time.Unix(actionAt, 0).UTC()
 	return observation, nil
 }

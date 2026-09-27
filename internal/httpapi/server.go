@@ -103,6 +103,8 @@ func NewServer(dependencies Dependencies, logger zerolog.Logger, cookieSecure bo
 		protected.Get("/api/v1/inventory/summary", server.inventorySummary)
 		protected.Post("/api/v1/inventory/scan", server.scanInventory)
 		protected.Post("/api/v1/match-candidates/{id}/approve", server.approveMatchCandidate)
+		protected.Post("/api/v1/match-candidates/{id}/dismiss", server.dismissMatchCandidate)
+		protected.Post("/api/v1/match-candidates/{id}/restore", server.restoreMatchCandidate)
 		protected.Get("/api/v1/sync", server.syncView)
 		protected.Get("/api/v1/sync-plans/{id}", server.getSyncPlan)
 		protected.Get("/api/v1/sync-plans/{id}/mutations", server.getSyncPlanMutations)
@@ -297,7 +299,11 @@ func (server *Server) overview(writer http.ResponseWriter, request *http.Request
 		if attentionCount == 1 {
 			noun = "item"
 		}
-		state, label, detail = "attention", fmt.Sprintf("%d %s need attention", attentionCount, noun), "Automatic sync continues for other items."
+		verb := "need"
+		if attentionCount == 1 {
+			verb = "needs"
+		}
+		state, label, detail = "attention", fmt.Sprintf("%d %s %s attention", attentionCount, noun, verb), "Automatic sync continues for other items."
 	case automationStatus.State == "checking" || automationStatus.State == "starting":
 		state, label, detail = automationStatus.State, "Checking servers", automationStatus.Message
 	}

@@ -52,3 +52,6 @@ A proposed link between remote accounts on different connections that have the s
 
 **Suggestion dismissal**:
 A reversible decision to hide one exact account link suggestion. It does not prevent any account in that suggestion from being linked manually.
+
+**Match dismissal**:
+A reversible global decision to keep an exact pair of server items separate. It removes the pair from review and attention counts. The decision survives later scans and changes to match evidence. It also prevents an indirect match through another server item. Restoring the pair reapplies current match evidence.

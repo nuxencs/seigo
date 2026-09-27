@@ -702,10 +702,12 @@ func (store *Store) InventoryPage(ctx context.Context, request inventory.PageReq
 	groups := []inventory.MediaGroup{}
 	candidates := []inventory.Candidate{}
 	total := 0
-	if request.View == inventory.PageViewReview || request.View == inventory.PageViewConflict || request.View == inventory.PageViewSuggested {
+	if request.View == inventory.PageViewReview || request.View == inventory.PageViewConflict || request.View == inventory.PageViewSuggested || request.View == inventory.PageViewDismissed {
 		status := inventory.MatchStatus("")
 		if request.View == inventory.PageViewConflict {
 			status = inventory.MatchConflict
+		} else if request.View == inventory.PageViewDismissed {
+			status = inventory.MatchDismissed
 		} else if request.View == inventory.PageViewSuggested {
 			status = inventory.MatchSuggested
 		}
@@ -880,7 +882,9 @@ func (store *Store) UpdateAccountPlayback(
 	playback providers.Playback,
 ) (bool, error) {
 	serverQuery, serverArgs, err := store.builder.Select("id").From("server_items").
-		Where(sq.Eq{"connection_id": connectionID, "remote_id": remoteItemID}).ToSql()
+		Where(sq.Eq{"connection_id": connectionID, "remote_id": remoteItemID}).
+		// The outer update must number the nested query's PostgreSQL parameters.
+		PlaceholderFormat(sq.Question).ToSql()
 	if err != nil {
 		return false, fmt.Errorf("build playback server item query: %w", err)
 	}
@@ -942,8 +946,9 @@ func (store *Store) inventorySummary(ctx context.Context, mediaType providers.Me
 		return inventory.Summary{}, fmt.Errorf("query inventory summary: %w", err)
 	}
 	candidateBuilder := store.builder.Select(
-		"COALESCE(SUM(CASE WHEN status = 'suggested' THEN 1 ELSE 0 END), 0)",
-		"COALESCE(SUM(CASE WHEN status = 'conflict' THEN 1 ELSE 0 END), 0)",
+		"COALESCE(SUM(CASE WHEN status = 'suggested' AND NOT "+matchDismissalExists+" THEN 1 ELSE 0 END), 0)",
+		"COALESCE(SUM(CASE WHEN status = 'conflict' AND NOT "+matchDismissalExists+" THEN 1 ELSE 0 END), 0)",
+		"COALESCE(SUM(CASE WHEN "+matchDismissalExists+" THEN 1 ELSE 0 END), 0)",
 	).From("match_candidates")
 	if mediaType != "" {
 		candidateBuilder = candidateBuilder.
@@ -954,13 +959,13 @@ func (store *Store) inventorySummary(ctx context.Context, mediaType providers.Me
 	if err != nil {
 		return inventory.Summary{}, fmt.Errorf("build candidate summary query: %w", err)
 	}
-	var suggested, conflicts int64
-	if err := store.db.QueryRowContext(ctx, candidateQuery, candidateArgs...).Scan(&suggested, &conflicts); err != nil {
+	var suggested, conflicts, dismissed int64
+	if err := store.db.QueryRowContext(ctx, candidateQuery, candidateArgs...).Scan(&suggested, &conflicts, &dismissed); err != nil {
 		return inventory.Summary{}, fmt.Errorf("query candidate summary: %w", err)
 	}
 	summary := inventory.Summary{
 		Items: int(items), Copies: int(copies), Matched: int(matched), MatchedCopies: int(matchedCopies), Suggested: int(suggested),
-		Conflicts: int(conflicts), Unmatched: int(unmatched),
+		Conflicts: int(conflicts), Dismissed: int(dismissed), Unmatched: int(unmatched),
 	}
 	if lastScanAt > 0 {
 		summary.LastScanAt = time.Unix(lastScanAt, 0).UTC()
@@ -980,7 +985,7 @@ func (store *Store) ListMatchConflicts(ctx context.Context, limit int) ([]invent
 }
 
 func (store *Store) MatchCandidate(ctx context.Context, candidateID string) (inventory.Candidate, bool, error) {
-	queryBuilder := store.inventoryCandidateSelect("", "", "").Where(sq.Eq{"match_candidates.id": candidateID}).Limit(1)
+	queryBuilder := store.candidateSelect().Where(sq.Eq{"match_candidates.id": candidateID}).Limit(1)
 	candidates, err := store.loadInventoryCandidates(ctx, queryBuilder)
 	if err != nil {
 		return inventory.Candidate{}, false, err
@@ -1000,17 +1005,27 @@ func (store *Store) inventoryCandidates(ctx context.Context, status inventory.Ma
 	return store.loadInventoryCandidates(ctx, queryBuilder)
 }
 
+const matchDismissalExists = `EXISTS (SELECT 1 FROM match_dismissals AS dismissal
+    WHERE dismissal.left_server_item_id = match_candidates.left_server_item_id
+    AND dismissal.right_server_item_id = match_candidates.right_server_item_id)`
+
+func (store *Store) candidateSelect() sq.SelectBuilder {
+	return store.builder.Select("match_candidates.id", "match_candidates.left_server_item_id",
+		"match_candidates.right_server_item_id", "match_candidates.status", "match_candidates.reason", "match_candidates.evidence", matchDismissalExists).From("match_candidates")
+}
+
 func (store *Store) inventoryCandidateSelect(status inventory.MatchStatus, mediaType providers.MediaType, searchQuery string) sq.SelectBuilder {
-	queryBuilder := store.builder.Select(
-		"match_candidates.id", "match_candidates.left_server_item_id",
-		"match_candidates.right_server_item_id", "match_candidates.status", "match_candidates.reason", "match_candidates.evidence",
-	).From("match_candidates")
-	return store.applyInventoryCandidateFilters(queryBuilder, status, mediaType, searchQuery)
+	return store.applyInventoryCandidateFilters(store.candidateSelect(), status, mediaType, searchQuery)
 }
 
 func (store *Store) applyInventoryCandidateFilters(queryBuilder sq.SelectBuilder, status inventory.MatchStatus, mediaType providers.MediaType, searchQuery string) sq.SelectBuilder {
-	if status != "" {
-		queryBuilder = queryBuilder.Where(sq.Eq{"match_candidates.status": status})
+	if status == inventory.MatchDismissed {
+		queryBuilder = queryBuilder.Where(matchDismissalExists)
+	} else {
+		queryBuilder = queryBuilder.Where("NOT " + matchDismissalExists)
+		if status != "" {
+			queryBuilder = queryBuilder.Where(sq.Eq{"match_candidates.status": status})
+		}
 	}
 	if mediaType != "" || searchQuery != "" {
 		queryBuilder = queryBuilder.Join("server_items AS candidate_left ON candidate_left.id = match_candidates.left_server_item_id")
@@ -1063,7 +1078,7 @@ func (store *Store) loadInventoryCandidates(ctx context.Context, queryBuilder sq
 		var candidate inventory.Candidate
 		if err := rows.Scan(
 			&candidate.ID, &candidate.LeftID, &candidate.RightID,
-			&candidate.Status, &candidate.Reason, &candidate.Evidence,
+			&candidate.Status, &candidate.Reason, &candidate.Evidence, &candidate.Dismissed,
 		); err != nil {
 			return nil, fmt.Errorf("scan inventory candidate: %w", err)
 		}

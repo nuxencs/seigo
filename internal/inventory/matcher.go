@@ -12,6 +12,11 @@ import (
 )
 
 func Match(items []ServerItem, manual []ManualLink, pathMatching bool) MatchResult {
+	return MatchWithDismissals(items, manual, nil, pathMatching)
+}
+
+// MatchWithDismissals keeps dismissed pairs separate until the operator restores them.
+func MatchWithDismissals(items []ServerItem, manual, dismissed []ManualLink, pathMatching bool) MatchResult {
 	ordered := append([]ServerItem(nil), items...)
 	sort.Slice(ordered, func(left, right int) bool { return ordered[left].ID < ordered[right].ID })
 	index := make(map[string]int, len(ordered))
@@ -28,16 +33,40 @@ func Match(items []ServerItem, manual []ManualLink, pathMatching bool) MatchResu
 		}
 		return parents[value]
 	}
+	// Track rejected neighbors by component so indirect matches cannot restore a dismissed pair.
+	blocked := make(map[int]map[int]bool)
+	for _, pair := range dismissed {
+		left, leftOK := index[pair.LeftID]
+		right, rightOK := index[pair.RightID]
+		if !leftOK || !rightOK {
+			continue
+		}
+		if blocked[left] == nil {
+			blocked[left] = make(map[int]bool)
+		}
+		if blocked[right] == nil {
+			blocked[right] = make(map[int]bool)
+		}
+		blocked[left][right], blocked[right][left] = true, true
+	}
 	union := func(left, right int) {
 		leftRoot, rightRoot := find(left), find(right)
-		if leftRoot == rightRoot {
+		if leftRoot == rightRoot || blocked[leftRoot][rightRoot] {
 			return
 		}
-		if ordered[leftRoot].ID < ordered[rightRoot].ID {
-			parents[rightRoot] = leftRoot
-		} else {
-			parents[leftRoot] = rightRoot
+		if ordered[leftRoot].ID > ordered[rightRoot].ID {
+			leftRoot, rightRoot = rightRoot, leftRoot
 		}
+		parents[rightRoot] = leftRoot
+		if len(blocked[rightRoot]) > 0 && blocked[leftRoot] == nil {
+			blocked[leftRoot] = make(map[int]bool)
+		}
+		for neighbor := range blocked[rightRoot] {
+			delete(blocked[neighbor], rightRoot)
+			blocked[neighbor][leftRoot] = true
+			blocked[leftRoot][neighbor] = true
+		}
+		delete(blocked, rightRoot)
 	}
 
 	for _, link := range manual {
@@ -51,11 +80,24 @@ func Match(items []ServerItem, manual []ManualLink, pathMatching bool) MatchResu
 	}
 
 	candidates := make([]Candidate, 0)
+	dismissedPairs := make(map[ManualLink]bool, len(dismissed))
+	for _, pair := range dismissed {
+		left, right := orderedPair(pair.LeftID, pair.RightID)
+		dismissedPairs[ManualLink{LeftID: left, RightID: right}] = true
+		a, aOK := index[left]
+		b, bOK := index[right]
+		if aOK && bOK {
+			candidates = append(candidates, newCandidate(ordered[a], ordered[b], MatchSuggested, "Match dismissed by operator", "Restore to review this pair again"))
+		}
+	}
 	statuses := make(map[string]MatchStatus)
 	reasons := make(map[string]string)
 	for _, pair := range plausiblePairs(ordered, pathMatching) {
 		left, right := pair.left, pair.right
 		a, b := ordered[left], ordered[right]
+		if dismissedPairs[ManualLink{LeftID: a.ID, RightID: b.ID}] {
+			continue
+		}
 		if find(left) == find(right) && (manualMembers[a.ID] || manualMembers[b.ID]) {
 			continue
 		}

@@ -43,7 +43,7 @@ func (server *Server) inventoryView(writer http.ResponseWriter, request *http.Re
 	}
 	pageView := inventory.PageView(request.URL.Query().Get("view"))
 	if !pageView.Valid() {
-		writeProblem(writer, http.StatusBadRequest, "invalid_inventory_filter", "view must be all, review, conflict, suggested, unmatched, or matched")
+		writeProblem(writer, http.StatusBadRequest, "invalid_inventory_filter", "view must be all, review, conflict, suggested, dismissed, unmatched, or matched")
 		return
 	}
 	mediaType := providers.MediaType(request.URL.Query().Get("media_type"))

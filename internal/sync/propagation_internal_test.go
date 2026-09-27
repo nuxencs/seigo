@@ -26,7 +26,7 @@ type connectionRepository struct {
 func TestPropagationRunUsesProviderStateWriteLimits(t *testing.T) {
 	t.Parallel()
 
-	run := newPropagationRun(&Service{}, "test")
+	run := newPropagationRun(t.Context(), &Service{}, "test")
 	if got := cap(run.providerSlots); got != providers.MaximumConcurrentStateWrites {
 		t.Fatalf("global provider write limit = %d, want %d", got, providers.MaximumConcurrentStateWrites)
 	}
@@ -110,7 +110,7 @@ func TestPropagationRunFetchesActiveSessionsOncePerServer(t *testing.T) {
 	}
 	var connectionReads atomic.Int32
 	connectionService := connections.NewService(connectionRepository{connection: connection, reads: &connectionReads}, registry, secretManager)
-	run := newPropagationRun(&Service{connections: connectionService, providers: registry}, "test")
+	run := newPropagationRun(t.Context(), &Service{connections: connectionService, providers: registry}, "test")
 
 	var calls stdsync.WaitGroup
 	calls.Add(8)

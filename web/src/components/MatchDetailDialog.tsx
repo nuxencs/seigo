@@ -17,7 +17,7 @@ export function MatchDetailDialog({ candidate, group, item, onClose }: MatchDeta
       {candidate && <section className="detail-section detail-section--first">
         <h3>Decision</h3>
         <dl className="detail-grid">
-          <div><dt>Status</dt><dd><StatusLabel state={candidate.status}>{plainMatchStatus(candidate.status)}</StatusLabel></dd></div>
+          <div><dt>Status</dt><dd><StatusLabel state={candidate.dismissed ? "unmatched" : candidate.status}>{candidate.dismissed ? "Dismissed" : plainMatchStatus(candidate.status)}</StatusLabel></dd></div>
           <div><dt>Reason</dt><dd>{candidate.reason}</dd></div>
           <div className="detail-grid__wide"><dt>Evidence</dt><dd>{candidate.evidence || "No additional evidence recorded."}</dd></div>
         </dl>

@@ -15,6 +15,7 @@ const (
 	MatchSuggested MatchStatus = "suggested"
 	MatchConflict  MatchStatus = "conflict"
 	MatchUnmatched MatchStatus = "unmatched"
+	MatchDismissed MatchStatus = "dismissed"
 )
 
 type AccountItem struct {
@@ -98,14 +99,15 @@ type Decision struct {
 }
 
 type Candidate struct {
-	ID       string      `json:"id"`
-	LeftID   string      `json:"left_server_item_id"`
-	RightID  string      `json:"right_server_item_id"`
-	Status   MatchStatus `json:"status"`
-	Reason   string      `json:"reason"`
-	Evidence string      `json:"evidence"`
-	Left     *ServerItem `json:"left,omitempty"`
-	Right    *ServerItem `json:"right,omitempty"`
+	Dismissed bool        `json:"dismissed"`
+	ID        string      `json:"id"`
+	LeftID    string      `json:"left_server_item_id"`
+	RightID   string      `json:"right_server_item_id"`
+	Status    MatchStatus `json:"status"`
+	Reason    string      `json:"reason"`
+	Evidence  string      `json:"evidence"`
+	Left      *ServerItem `json:"left,omitempty"`
+	Right     *ServerItem `json:"right,omitempty"`
 }
 
 type MatchResult struct {
@@ -120,6 +122,7 @@ type Summary struct {
 	MatchedCopies int       `json:"matched_copies"`
 	Suggested     int       `json:"suggested"`
 	Conflicts     int       `json:"conflicts"`
+	Dismissed     int       `json:"dismissed"`
 	Unmatched     int       `json:"unmatched"`
 	LastScanAt    time.Time `json:"last_scan_at"`
 }
@@ -189,6 +192,7 @@ const (
 	PageViewSuggested PageView = "suggested"
 	PageViewUnmatched PageView = "unmatched"
 	PageViewMatched   PageView = "matched"
+	PageViewDismissed PageView = "dismissed"
 )
 
 type PageRequest struct {
@@ -214,6 +218,13 @@ type PlaybackRefreshRequest struct {
 	RemoteItemID    string
 }
 
+// PlaybackRefreshResult explains whether one account item could be refreshed.
+type PlaybackRefreshResult struct {
+	Updated      bool
+	Reason       string
+	ProviderKind providers.Kind
+}
+
 func (request PageRequest) Normalize() PageRequest {
 	request.Query = strings.TrimSpace(request.Query)
 	if request.Offset < 0 {
@@ -233,7 +244,7 @@ func (request PageRequest) Normalize() PageRequest {
 
 func (view PageView) Valid() bool {
 	switch view {
-	case "", PageViewAll, PageViewReview, PageViewConflict, PageViewSuggested, PageViewUnmatched, PageViewMatched:
+	case "", PageViewAll, PageViewReview, PageViewConflict, PageViewSuggested, PageViewUnmatched, PageViewMatched, PageViewDismissed:
 		return true
 	default:
 		return false

@@ -8,12 +8,12 @@ import (
 
 	"github.com/nuxencs/seigo/internal/id"
 	"github.com/nuxencs/seigo/internal/inventory"
+	"github.com/nuxencs/seigo/internal/logging"
 	"github.com/nuxencs/seigo/internal/providers"
 )
 
 const (
 	clockSkewWindow = 2 * time.Minute
-	echoWindow      = 10 * time.Minute
 )
 
 var ErrConflictNotFound = errors.New("playback conflict not found")
@@ -33,21 +33,34 @@ func (service *Service) reconcile(ctx context.Context) (ReconcileReport, error) 
 	if err != nil {
 		return ReconcileReport{}, err
 	}
-	return service.reconcileView(ctx, previous, view)
+	report, err := service.reconcileView(ctx, previous, view)
+	report.ScanMode = "full"
+	return report, err
 }
 
 func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefreshHint) (ReconcileReport, error) {
+	return service.ReconcileWebhooks(ctx, []PlaybackRefreshHint{hint})
+}
+
+func (service *Service) ReconcileWebhooks(ctx context.Context, hints []PlaybackRefreshHint) (ReconcileReport, error) {
 	service.operationMu.Lock()
 	defer service.operationMu.Unlock()
-	updated, err := service.inventory.RefreshPlayback(ctx, inventory.PlaybackRefreshRequest{
-		ConnectionID: hint.ConnectionID, AccountRemoteID: hint.AccountRemoteID,
-		AccountName: hint.AccountName, RemoteItemID: hint.RemoteItemID,
-	})
-	if err != nil {
-		return ReconcileReport{}, err
-	}
-	if !updated {
-		return service.reconcile(ctx)
+	logger := logging.FromContext(ctx, service.logger)
+	for _, hint := range hints {
+		result, err := service.inventory.RefreshPlayback(ctx, inventory.PlaybackRefreshRequest{
+			ConnectionID: hint.ConnectionID, AccountRemoteID: hint.AccountRemoteID,
+			AccountName: hint.AccountName, RemoteItemID: hint.RemoteItemID,
+		})
+		if err != nil {
+			return ReconcileReport{ScanMode: "targeted"}, err
+		}
+		if !result.Updated {
+			logger.Info().Str("scan_mode", "full").Str("fallback_reason", result.Reason).
+				Str("connection_id", hint.ConnectionID).Str("provider", string(result.ProviderKind)).Msg("webhook refresh fell back to inventory scan")
+			report, err := service.reconcile(ctx)
+			report.FallbackReason = result.Reason
+			return report, err
+		}
 	}
 	previous, err := service.repository.LatestObservedBySource(ctx)
 	if err != nil {
@@ -57,11 +70,13 @@ func (service *Service) ReconcileWebhook(ctx context.Context, hint PlaybackRefre
 	if err != nil {
 		return ReconcileReport{}, err
 	}
-	return service.reconcileView(ctx, previous, view)
+	report, err := service.reconcileView(ctx, previous, view)
+	report.ScanMode = "targeted"
+	return report, err
 }
 
 func (service *Service) reconcileView(ctx context.Context, previous map[string]Observation, view inventory.PlaybackView) (ReconcileReport, error) {
-	propagation := newPropagationRun(service, "reconciliation")
+	propagation := newPropagationRun(ctx, service, "reconciliation")
 	defer propagation.finish()
 	peopleList, err := service.people.List(ctx)
 	if err != nil {
@@ -81,6 +96,7 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 			(item.MatchStatus != inventory.MatchAutomatic && item.MatchStatus != inventory.MatchManual) {
 			continue
 		}
+		report.CheckedItems++
 		groupKey := playbackGroupKey(item.PersonID, item.CanonicalID)
 		destinations[groupKey] = append(destinations[groupKey], item)
 		prior, hasPrior := previous[item.ID]
@@ -93,11 +109,9 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 		}
 		explicit := changed
 		provenance := "inventory reconciliation"
-		if changed && !prior.ExplicitAction {
-			echoSince := now.Add(-echoWindow)
-			if hasPrior && prior.ObservedAt.After(echoSince) {
-				echoSince = prior.ObservedAt
-			}
+		if changed {
+			// A provider can report our write after the next scheduled poll.
+			echoSince := prior.ObservedAt
 			echo, echoErr := service.repository.RecentOutboundMatch(ctx, item.ID, item.Playback, echoSince)
 			if echoErr != nil {
 				return report, echoErr
@@ -131,6 +145,7 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 		}
 		if inserted {
 			report.Observed++
+			previous[item.ID] = observation
 			affected[groupKey] = item
 		}
 	}
@@ -147,7 +162,45 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 			return report, err
 		}
 		if open {
+			conflict, err := service.repository.OpenPlaybackConflict(ctx, item.PersonID, item.CanonicalID)
+			if err != nil {
+				return report, err
+			}
+			winner, advance := forwardConflictAdvance(conflict, previous)
+			if advance && conflictAccountsAvailable(conflict, view) {
+				unchanged, err := service.conflictPeerUnchanged(ctx, conflict, winner, previous, view)
+				if err != nil {
+					return report, err
+				}
+				advance = unchanged
+			} else {
+				advance = false
+			}
+			if advance {
+				partial, err := propagation.propagateItems(ctx, winner, destinations[groupKey])
+				if err != nil {
+					return report, err
+				}
+				report.Writes += partial.Writes
+				report.Active += partial.Active
+				report.Failed += partial.Failed
+				report.Issues = append(report.Issues, partial.Issues...)
+				if partial.Failed == 0 && partial.Active == 0 {
+					if err := service.repository.SavePlaybackProjection(ctx, winner, now); err != nil {
+						return report, err
+					}
+					if err := service.repository.ResolvePlaybackConflict(ctx, conflict.ID, winner.ID, now); err != nil {
+						return report, err
+					}
+					report.ResolvedConflicts++
+					logger := logging.FromContext(ctx, service.logger)
+					logger.Info().Str("conflict_id", conflict.ID).Str("observation_id", winner.ID).
+						Str("reason", "forward_advance").Msg("playback conflict superseded")
+					continue
+				}
+			}
 			report.Conflicts++
+			report.ExistingConflicts++
 			continue
 		}
 		observations, err := service.repository.LatestExplicitObservations(ctx, item.PersonID, item.CanonicalID, 12)
@@ -185,6 +238,10 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 				return report, err
 			}
 			report.Conflicts++
+			report.NewConflicts++
+			logger := logging.FromContext(ctx, service.logger)
+			logger.Warn().Str("conflict_id", conflict.ID).Str("person_id", conflict.PersonID).
+				Str("canonical_id", conflict.CanonicalID).Str("reason", conflict.Reason).Msg("playback conflict created")
 			continue
 		}
 		if err := service.repository.SavePlaybackProjection(ctx, winner, now); err != nil {
@@ -204,44 +261,6 @@ func (service *Service) reconcileView(ctx context.Context, previous map[string]O
 	return report, nil
 }
 
-func (service *Service) ResolveConflict(ctx context.Context, conflictID, observationID string) (ReconcileReport, error) {
-	service.operationMu.Lock()
-	defer service.operationMu.Unlock()
-	conflict, err := service.repository.PlaybackConflict(ctx, conflictID)
-	if err != nil {
-		return ReconcileReport{}, err
-	}
-	selected := conflict.Left
-	if observationID == conflict.Right.ID {
-		selected = conflict.Right
-	} else if observationID != conflict.Left.ID {
-		return ReconcileReport{}, errors.New("selected observation is not part of this conflict")
-	}
-	now := service.now().UTC()
-	if err := service.repository.ResolvePlaybackConflict(ctx, conflict.ID, selected.ID, now); err != nil {
-		return ReconcileReport{}, err
-	}
-	if err := service.repository.SavePlaybackProjection(ctx, selected, now); err != nil {
-		return ReconcileReport{}, err
-	}
-	view, err := service.inventory.PlaybackView(ctx, "")
-	if err != nil {
-		return ReconcileReport{}, err
-	}
-	report, err := service.propagate(ctx, selected, view)
-	if err != nil {
-		return report, err
-	}
-	service.logger.Info().
-		Str("conflict_id", conflict.ID).
-		Str("observation_id", selected.ID).
-		Int("writes", report.Writes).
-		Int("active", report.Active).
-		Int("failed", report.Failed).
-		Msg("playback conflict resolved")
-	return report, nil
-}
-
 func (service *Service) propagate(ctx context.Context, winner Observation, view inventory.PlaybackView) (ReconcileReport, error) {
 	items := make([]inventory.PlaybackItem, 0)
 	for _, item := range view.Items {
@@ -254,7 +273,7 @@ func (service *Service) propagate(ctx context.Context, winner Observation, view 
 }
 
 func (service *Service) propagateItems(ctx context.Context, winner Observation, items []inventory.PlaybackItem) (ReconcileReport, error) {
-	propagation := newPropagationRun(service, "reconciliation")
+	propagation := newPropagationRun(ctx, service, "reconciliation")
 	defer propagation.finish()
 	return propagation.propagateItems(ctx, winner, items)
 }

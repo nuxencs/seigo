@@ -35,6 +35,7 @@ export type ActivityItem = {
   title: string;
   detail: string;
   diagnostic?: string;
+  facts?: { label: string; value: string }[];
   at: string;
   person_id?: string;
 };
@@ -322,6 +323,7 @@ export type AutomationView = {
 export type SyncView = { plans: SyncPlan[]; observations: Observation[]; conflicts: PlaybackConflict[] };
 
 export type MatchCandidate = {
+  dismissed?: boolean;
   id: string;
   left_server_item_id: string;
   right_server_item_id: string;
@@ -339,6 +341,7 @@ export type InventorySummary = {
   matched_copies: number;
   suggested: number;
   conflicts: number;
+  dismissed: number;
   unmatched: number;
   last_scan_at?: string;
 };
@@ -375,7 +378,7 @@ export type MediaGroup = {
   copies: ServerItem[];
 };
 
-export type InventoryPageView = "all" | "review" | "conflict" | "suggested" | "unmatched" | "matched";
+export type InventoryPageView = "all" | "review" | "conflict" | "suggested" | "dismissed" | "unmatched" | "matched";
 export type InventoryMediaType = "all" | "movie" | "episode";
 
 export type InventoryScanStatus = {
@@ -519,6 +522,8 @@ export const api = {
     return request<InventorySummaryView>(`/api/v1/inventory/summary?${parameters}`, { signal });
   },
   scanInventory: () => request<InventoryScanStatus>("/api/v1/inventory/scan", { method: "POST" }),
+  setMatchDismissed: (id: string, dismissed: boolean) =>
+    request<void>(`/api/v1/match-candidates/${encodeURIComponent(id)}/${dismissed ? "dismiss" : "restore"}`, { method: "POST" }),
   approveMatchCandidate: (id: string) =>
     request<void>(`/api/v1/match-candidates/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   syncView: (signal?: AbortSignal) => request<SyncView>("/api/v1/sync", { signal }),

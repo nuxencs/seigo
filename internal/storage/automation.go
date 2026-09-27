@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -49,9 +50,13 @@ func (store *Store) SaveAutomationSettings(ctx context.Context, settings automat
 }
 
 func (store *Store) CreateAutomationRun(ctx context.Context, run automation.Run) error {
+	data, err := json.Marshal(run.Context)
+	if err != nil {
+		return err
+	}
 	query, args, err := store.builder.Insert("sync_runs").Columns(
-		"id", "trigger_kind", "state", "started_at_unix",
-	).Values(run.ID, run.Trigger, run.State, run.StartedAt.Unix()).ToSql()
+		"id", "trigger_kind", "state", "started_at_unix", "context_json",
+	).Values(run.ID, run.Trigger, run.State, run.StartedAt.Unix(), string(data)).ToSql()
 	if err != nil {
 		return fmt.Errorf("build automation run insert: %w", err)
 	}
@@ -62,8 +67,13 @@ func (store *Store) CreateAutomationRun(ctx context.Context, run automation.Run)
 }
 
 func (store *Store) CompleteAutomationRun(ctx context.Context, run automation.Run) error {
+	data, err := json.Marshal(run.Context)
+	if err != nil {
+		return err
+	}
 	queryBuilder := store.builder.Update("sync_runs").
 		Set("state", run.State).
+		Set("context_json", string(data)).
 		Set("observed_count", run.Observed).
 		Set("write_count", run.Writes).
 		Set("active_count", run.Active).
@@ -101,7 +111,7 @@ func (store *Store) ListAutomationRunsByState(ctx context.Context, states []stri
 func (store *Store) automationRunSelect() sq.SelectBuilder {
 	return store.builder.Select(
 		"id", "trigger_kind", "state", "started_at_unix", "completed_at_unix",
-		"observed_count", "write_count", "active_count", "failed_count", "conflict_count", "error_message",
+		"observed_count", "write_count", "active_count", "failed_count", "conflict_count", "error_message", "context_json",
 	).From("sync_runs")
 }
 
@@ -118,14 +128,17 @@ func (store *Store) listAutomationRuns(ctx context.Context, builder sq.SelectBui
 	runs := make([]automation.Run, 0)
 	for rows.Next() {
 		var run automation.Run
-		var trigger string
+		var trigger, contextJSON string
 		var startedAt int64
 		var completedAt sql.NullInt64
 		if err := rows.Scan(
 			&run.ID, &trigger, &run.State, &startedAt, &completedAt,
-			&run.Observed, &run.Writes, &run.Active, &run.Failed, &run.Conflicts, &run.ErrorMessage,
+			&run.Observed, &run.Writes, &run.Active, &run.Failed, &run.Conflicts, &run.ErrorMessage, &contextJSON,
 		); err != nil {
 			return nil, fmt.Errorf("scan automation run: %w", err)
+		}
+		if err := json.Unmarshal([]byte(contextJSON), &run.Context); err != nil {
+			return nil, fmt.Errorf("decode run context: %w", err)
 		}
 		run.Trigger = automation.Trigger(trigger)
 		run.StartedAt = time.Unix(startedAt, 0).UTC()

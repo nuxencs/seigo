@@ -10,6 +10,7 @@ import (
 	"github.com/nuxencs/seigo/internal/connections"
 	"github.com/nuxencs/seigo/internal/id"
 	"github.com/nuxencs/seigo/internal/inventory"
+	"github.com/nuxencs/seigo/internal/logging"
 	"github.com/nuxencs/seigo/internal/providers"
 )
 
@@ -45,6 +46,7 @@ type propagationRun struct {
 	service   *Service
 	operation string
 	started   time.Time
+	ctx       context.Context
 
 	accessMu         stdsync.Mutex
 	accountAccess    map[string]func() (propagationAccess, error)
@@ -67,9 +69,9 @@ type propagationJob struct {
 	destination inventory.PlaybackItem
 }
 
-func newPropagationRun(service *Service, operation string) *propagationRun {
+func newPropagationRun(ctx context.Context, service *Service, operation string) *propagationRun {
 	return &propagationRun{
-		service: service, operation: operation, started: time.Now(),
+		service: service, operation: operation, started: time.Now(), ctx: ctx,
 		accountAccess:    make(map[string]func() (propagationAccess, error)),
 		connectionAccess: make(map[string]func() (connectionAccess, error)),
 		sessions:         make(map[string]func() ([]providers.ActiveSession, error)),
@@ -91,7 +93,8 @@ func (run *propagationRun) finish() {
 	if sessionFetches == 0 && writeOperations == 0 {
 		return
 	}
-	run.service.logger.Info().
+	logger := logging.FromContext(run.ctx, run.service.logger)
+	logger.Info().
 		Str("operation", run.operation).
 		Int64("duration_ms", time.Since(run.started).Milliseconds()).
 		Int("active_session_fetches", sessionFetches).

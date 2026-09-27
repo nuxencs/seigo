@@ -183,19 +183,21 @@ func TestParsePlexPlaybackRefreshHint(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatalf("multipart Close() error = %v", err)
 	}
-	hint, ok := parsePlaybackRefreshHint("connection-1", writer.FormDataContentType(), body.Bytes())
-	if !ok || hint.ConnectionID != "connection-1" || hint.AccountName != "Alex" || hint.RemoteItemID != "episode-1" {
-		t.Fatalf("Plex hint = %#v, %t", hint, ok)
+	event := parseWebhook("connection-1", writer.FormDataContentType(), body.Bytes())
+	hint := event.request.hints[0]
+	if hint.ConnectionID != "connection-1" || hint.AccountName != "Alex" || hint.RemoteItemID != "episode-1" {
+		t.Fatalf("Plex hint = %#v", hint)
 	}
 }
 
 func TestParseMediaBrowserPlaybackRefreshHint(t *testing.T) {
 	payload := []byte(`{"NotificationType":"PlaybackProgress","UserId":"user-1","ItemId":"movie-1","ItemType":"Movie"}`)
-	hint, ok := parsePlaybackRefreshHint("connection-1", "application/json", payload)
-	if !ok || hint.AccountRemoteID != "user-1" || hint.RemoteItemID != "movie-1" {
-		t.Fatalf("MediaBrowser hint = %#v, %t", hint, ok)
+	event := parseWebhook("connection-1", "application/json", payload)
+	hint := event.request.hints[0]
+	if hint.AccountRemoteID != "user-1" || hint.RemoteItemID != "movie-1" {
+		t.Fatalf("MediaBrowser hint = %#v", hint)
 	}
-	if _, ok := parsePlaybackRefreshHint("connection-1", "application/json", []byte(`{"event":"library.new","Account":{"title":"Alex"},"Metadata":{"ratingKey":"movie-2","type":"movie"}}`)); ok {
+	if event := parseWebhook("connection-1", "application/json", []byte(`{"event":"library.new","Account":{"title":"Alex"},"Metadata":{"ratingKey":"movie-2","type":"movie"}}`)); len(event.request.hints) > 0 {
 		t.Fatal("library event was treated as a playback refresh")
 	}
 }
@@ -204,23 +206,23 @@ func TestPendingWebhookHintsCoalesceByItem(t *testing.T) {
 	service := &Service{runGate: make(chan struct{}, 1)}
 	service.runGate <- struct{}{}
 	first := syncdomain.PlaybackRefreshHint{ConnectionID: "connection-1", AccountRemoteID: "user-1", RemoteItemID: "movie-1"}
-	if !service.trigger(reconcileRequest{trigger: TriggerWebhook, hint: &first}) {
+	if !service.trigger(reconcileRequest{trigger: TriggerWebhook, hints: []syncdomain.PlaybackRefreshHint{first}}) {
 		t.Fatal("first pending hint was not accepted")
 	}
 	duplicate := first
-	if service.trigger(reconcileRequest{trigger: TriggerWebhook, hint: &duplicate}) {
+	if service.trigger(reconcileRequest{trigger: TriggerWebhook, hints: []syncdomain.PlaybackRefreshHint{duplicate}}) {
 		t.Fatal("duplicate pending hint was reported as a second queued run")
 	}
-	if service.pendingRequest == nil || service.pendingRequest.hint == nil {
+	if service.pendingRequest == nil || len(service.pendingRequest.hints) != 1 {
 		t.Fatal("duplicate item hints did not retain targeted reconciliation")
 	}
 	different := first
 	different.RemoteItemID = "movie-2"
-	if service.trigger(reconcileRequest{trigger: TriggerWebhook, hint: &different}) {
+	if service.trigger(reconcileRequest{trigger: TriggerWebhook, hints: []syncdomain.PlaybackRefreshHint{different}}) {
 		t.Fatal("different pending hint was reported as a second queued run")
 	}
-	if service.pendingRequest == nil || service.pendingRequest.hint != nil {
-		t.Fatal("different item hints did not promote the pending run to a full reconciliation")
+	if service.pendingRequest == nil || len(service.pendingRequest.hints) != 2 {
+		t.Fatal("different item hints did not stay in a targeted batch")
 	}
 }
 

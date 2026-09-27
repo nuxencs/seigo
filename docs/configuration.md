@@ -57,6 +57,19 @@ seigo writes JSON logs to standard output. With Docker, use `docker logs seigo`.
 Set `SEIGO_LOG_LEVEL=debug` to include successful HTTP requests. Failed client and
 server requests use `warn` and `error`. Webhook credentials are redacted from paths.
 
+Startup logs include the version and commit. Builds with Git metadata also report
+whether the source checkout had local changes. Automation, inventory, and playback-write logs share a `run_id`.
+The completed run records the actual `scan_mode` and any `fallback_reason`.
+Webhook runs include the event name and number of combined events. Progress batch
+logs include the observed batch duration. Provider refresh logs identify the
+connection and provider without including webhook payloads or credentials.
+
+Partial inventory scans use `warn` and `state=degraded`. Repeated connection
+failures are grouped, and error summaries omit request paths and query strings.
+Conflict counters separate `new_conflicts`, `existing_conflicts` encountered in
+the run, and `resolved_conflicts`. Creation and automatic resolution entries
+include the conflict ID and reason.
+
 These endpoints do not require a login:
 
 - `GET /api/v1/health/live`: process health.
