@@ -130,7 +130,7 @@ func (service *Service) scanConnection(ctx context.Context, connection connectio
 		}
 		if len(snapshots) > 0 {
 			persistenceStartedAt := time.Now()
-			if err := service.repository.ReplaceInventorySnapshots(ctx, snapshots); err != nil {
+			if err := service.saveInventorySnapshots(ctx, snapshots); err != nil {
 				return scan, fmt.Errorf("save inventory: %w", err)
 			}
 			scan.persistenceDuration += time.Since(persistenceStartedAt)

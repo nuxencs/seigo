@@ -115,6 +115,13 @@ type MatchResult struct {
 	Candidates []Candidate
 }
 
+// MatchComponent contains all items and decisions connected to a reviewed pair.
+type MatchComponent struct {
+	Items     []ServerItem
+	Manual    []ManualLink
+	Dismissed []ManualLink
+}
+
 type Summary struct {
 	Items         int       `json:"items"`
 	Copies        int       `json:"copies"`

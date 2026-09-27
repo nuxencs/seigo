@@ -1141,9 +1141,23 @@ func (store *Store) ReplaceMatchResults(ctx context.Context, result inventory.Ma
 		return fmt.Errorf("begin match results: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	existingDecisionIDs, err := queryStringSet(ctx, tx, "SELECT server_item_id FROM source_matches")
-	if err != nil {
-		return fmt.Errorf("query existing source matches: %w", err)
+	if err := store.replaceMatchResults(ctx, tx, result, true); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit match results: %w", err)
+	}
+	return nil
+}
+
+func (store *Store) replaceMatchResults(ctx context.Context, tx *sql.Tx, result inventory.MatchResult, full bool) error {
+	existingDecisionIDs := make(map[string]struct{})
+	if full {
+		var err error
+		existingDecisionIDs, err = queryStringSet(ctx, tx, "SELECT server_item_id FROM source_matches")
+		if err != nil {
+			return fmt.Errorf("query existing source matches: %w", err)
+		}
 	}
 	for start := 0; start < len(result.Decisions); start += 200 {
 		end := min(start+200, len(result.Decisions))
@@ -1169,7 +1183,7 @@ func (store *Store) ReplaceMatchResults(ctx context.Context, result inventory.Ma
 		return fmt.Errorf("delete stale source matches: %w", err)
 	}
 
-	existingCandidateIDs, err := queryStringSet(ctx, tx, "SELECT id FROM match_candidates")
+	existingCandidateIDs, err := store.matchResultCandidateIDs(ctx, tx, result, full)
 	if err != nil {
 		return fmt.Errorf("query existing match candidates: %w", err)
 	}
@@ -1202,14 +1216,36 @@ func (store *Store) ReplaceMatchResults(ctx context.Context, result inventory.Ma
 	if err := store.deleteRowsByIDs(ctx, tx, "match_candidates", "id", staleCandidateIDs); err != nil {
 		return fmt.Errorf("delete stale match candidates: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit match results: %w", err)
-	}
 	return nil
 }
 
-func queryStringSet(ctx context.Context, tx *sql.Tx, query string) (map[string]struct{}, error) {
-	rows, err := tx.QueryContext(ctx, query)
+func (store *Store) matchResultCandidateIDs(ctx context.Context, tx *sql.Tx, result inventory.MatchResult, full bool) (map[string]struct{}, error) {
+	if full {
+		return queryStringSet(ctx, tx, "SELECT id FROM match_candidates")
+	}
+	ids := make(map[string]struct{})
+	for offset := 0; offset < len(result.Decisions); offset += 200 {
+		items := make([]string, 0, 200)
+		for _, decision := range result.Decisions[offset:min(offset+200, len(result.Decisions))] {
+			items = append(items, decision.ServerItemID)
+		}
+		query, args, err := store.builder.Select("id").From("match_candidates").Where(matchItemsFilter(items)).ToSql()
+		if err != nil {
+			return nil, err
+		}
+		batch, err := queryStringSet(ctx, tx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for id := range batch {
+			ids[id] = struct{}{}
+		}
+	}
+	return ids, nil
+}
+
+func queryStringSet(ctx context.Context, tx *sql.Tx, query string, args ...any) (map[string]struct{}, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

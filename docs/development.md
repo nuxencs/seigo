@@ -31,17 +31,37 @@ Run `make help` to list the available commands.
 Build the frontend before running backend checks in a fresh checkout. Go embeds
 the files generated in `internal/webui/dist`.
 
+Backend verification requires both SQLite and PostgreSQL tests. Set
+`SEIGO_TEST_POSTGRES_URL` to a dedicated PostgreSQL test database before running
+backend checks. PostgreSQL tests use a separate temporary schema for each test;
+the test user must have permission to create schemas. The PostgreSQL tests fail
+if this variable is missing. CI starts PostgreSQL and sets this variable.
+
 The backend uses Go and Chi. The frontend uses React, TanStack Router, Query, Form,
 and Table, Tailwind CSS, and Motion. Domain terms and design decisions are recorded
 in [CONTEXT.md](../CONTEXT.md) and the [ADRs](adr).
+
+## Match review updates
+
+Dismiss and restore operations run the matcher only for the connected items that
+the decision can affect. Storage finds these items through saved match groups,
+candidates, manual links, and dismissed pairs. This keeps indirect matches across
+multiple servers in scope without loading unrelated media. The dismissal and its
+match results are saved in one transaction.
+
+Inventory scans still rebuild all matches. Snapshot writes and review updates use
+the same lock. If a scan has saved new inventory but has not rebuilt matches yet,
+the next review first rebuilds matches so that it includes new connections between
+items. The first review after a restart also rebuilds matches if the startup scan
+has not done so yet.
 
 ## CI and releases
 
 The repository contains two GitHub Actions workflows:
 
 - **CI** runs on pull requests and pushes to `main`. It installs dependencies,
-  checks the frontend, runs backend tests and static analysis, and builds the
-  Docker image without publishing it.
+  checks the frontend, runs backend tests with SQLite and PostgreSQL, runs static
+  analysis, and builds the Docker image without publishing it.
 - **Release** runs when a `v*` tag is pushed. GoReleaser publishes archives and
   checksums for Linux, macOS, and Windows on AMD64 and ARM64. A separate job publishes
   the Docker image to GHCR for Linux AMD64 and ARM64.

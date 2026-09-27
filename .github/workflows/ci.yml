@@ -11,6 +11,22 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: seigo_test
+          POSTGRES_PASSWORD: seigo_test
+          POSTGRES_DB: seigo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U seigo_test -d seigo_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SEIGO_TEST_POSTGRES_URL: postgres://seigo_test:seigo_test@127.0.0.1:5432/seigo_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

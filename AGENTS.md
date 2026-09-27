@@ -33,7 +33,9 @@ Format Go with `gofumpt` (`make format`); use tabs and standard Go naming. Match
 
 ## Testing Guidelines
 
-Use Go's `testing` package with `*_test.go` files and `TestXxx` functions. Frontend tests use `bun:test` in `*.test.ts` or `*.test.tsx`. Add regression tests for fixes when practical. Set `SEIGO_TEST_POSTGRES_URL` to a dedicated test database for PostgreSQL tests. No numeric coverage threshold is configured. Inspect interface changes in the browser.
+Use Go's `testing` package with `*_test.go` files and `TestXxx` functions. Frontend tests use `bun:test` in `*.test.ts` or `*.test.tsx`. Add regression tests for fixes when practical. No numeric coverage threshold is configured. Inspect interface changes in the browser.
+
+Always run both SQLite and PostgreSQL tests for backend verification. Set `SEIGO_TEST_POSTGRES_URL` to a dedicated test database. Verification is incomplete if PostgreSQL tests are skipped. Test shared database behavior against both databases; use `testDatabases` in the storage package for new regression tests. Keep CI configured to run both.
 
 ## Commit & Pull Request Guidelines
 

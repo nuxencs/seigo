@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
@@ -26,20 +27,44 @@ func (store *Store) ListMatchDismissals(ctx context.Context) ([]inventory.Manual
 }
 
 func (store *Store) SetMatchDismissed(ctx context.Context, left, right string, dismissed bool, at time.Time) error {
-	if left > right {
-		left, right = right, left
-	}
-	var query string
-	var args []any
-	var err error
-	if dismissed {
-		query, args, err = store.builder.Insert("match_dismissals").Columns("left_server_item_id", "right_server_item_id", "created_at_unix").Values(left, right, at.Unix()).Suffix("ON CONFLICT (left_server_item_id, right_server_item_id) DO NOTHING").ToSql()
-	} else {
-		query, args, err = store.builder.Delete("match_dismissals").Where(sq.Eq{"left_server_item_id": left, "right_server_item_id": right}).ToSql()
-	}
+	query, args, err := store.matchDismissalQuery(left, right, dismissed, at)
 	if err != nil {
 		return err
 	}
 	_, err = store.db.ExecContext(ctx, query, args...)
 	return err
+}
+
+// SaveMatchDismissal atomically saves the review and its complete connected match
+// result. Decisions and candidates outside that component remain unchanged.
+func (store *Store) SaveMatchDismissal(ctx context.Context, pair inventory.ManualLink, dismissed bool, at time.Time, result inventory.MatchResult) error {
+	query, args, err := store.matchDismissalQuery(pair.LeftID, pair.RightID, dismissed, at)
+	if err != nil {
+		return err
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return fmt.Errorf("save match dismissal: %w", err)
+	}
+	if err := store.replaceMatchResults(ctx, tx, result, false); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit match dismissal: %w", err)
+	}
+	return nil
+}
+
+func (store *Store) matchDismissalQuery(left, right string, dismissed bool, at time.Time) (string, []any, error) {
+	if left > right {
+		left, right = right, left
+	}
+	if dismissed {
+		return store.builder.Insert("match_dismissals").Columns("left_server_item_id", "right_server_item_id", "created_at_unix").Values(left, right, at.Unix()).Suffix("ON CONFLICT (left_server_item_id, right_server_item_id) DO NOTHING").ToSql()
+	}
+	return store.builder.Delete("match_dismissals").Where(sq.Eq{"left_server_item_id": left, "right_server_item_id": right}).ToSql()
 }

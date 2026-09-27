@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,11 +25,7 @@ func TestSQLiteOperatorAndSession(t *testing.T) {
 }
 
 func TestPostgresOperatorAndSession(t *testing.T) {
-	databaseURL := os.Getenv("SEIGO_TEST_POSTGRES_URL")
-	if databaseURL == "" {
-		t.Skip("SEIGO_TEST_POSTGRES_URL is not set")
-	}
-	testOperatorAndSessionStore(t, databaseURL)
+	testOperatorAndSessionStore(t, testDatabaseURL(t, DialectPostgres))
 }
 
 func testOperatorAndSessionStore(t *testing.T, databaseURL string) {

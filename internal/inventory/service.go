@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +29,8 @@ type Repository interface {
 	ListManualMatches(context.Context) ([]ManualLink, error)
 	ListMatchDismissals(context.Context) ([]ManualLink, error)
 	SetMatchDismissed(context.Context, string, string, bool, time.Time) error
+	MatchComponent(context.Context, string, string) (MatchComponent, error)
+	SaveMatchDismissal(context.Context, ManualLink, bool, time.Time, MatchResult) error
 	ReplaceMatchResults(context.Context, MatchResult) error
 	CreateManualMatch(context.Context, string, string, time.Time) error
 	InventoryView(context.Context) (View, error)
@@ -48,6 +51,7 @@ type Service struct {
 	logger      zerolog.Logger
 	now         func() time.Time
 	matchMu     sync.Mutex
+	matchDirty  bool
 	scanMu      sync.RWMutex
 	scanStatus  ScanStatus
 	scanIssues  []ScanIssue
@@ -55,7 +59,8 @@ type Service struct {
 
 func NewService(repository Repository, connectionService *connections.Service, peopleService *people.Service, registry *providers.Registry, logger zerolog.Logger) *Service {
 	logger = logger.With().Str("component", "inventory").Logger()
-	return &Service{repository: repository, connections: connectionService, people: peopleService, providers: registry, logger: logger, now: time.Now}
+	// A previous process can stop after saving inventory but before rebuilding matches.
+	return &Service{repository: repository, connections: connectionService, people: peopleService, providers: registry, logger: logger, now: time.Now, matchDirty: true}
 }
 
 func (service *Service) Scan(ctx context.Context) (View, error) {
@@ -416,6 +421,8 @@ func (service *Service) Summary(ctx context.Context) (Summary, error) {
 }
 
 func (service *Service) Approve(ctx context.Context, candidateID string) (View, error) {
+	service.matchMu.Lock()
+	defer service.matchMu.Unlock()
 	selected, found, err := service.repository.MatchCandidate(ctx, candidateID)
 	if err != nil {
 		return View{}, err
@@ -430,13 +437,21 @@ func (service *Service) Approve(ctx context.Context, candidateID string) (View, 
 	if err := service.repository.CreateManualMatch(ctx, left, right, service.now().UTC()); err != nil {
 		return View{}, fmt.Errorf("approve match: %w", err)
 	}
-	if err := service.rebuildMatches(ctx); err != nil {
+	if err := service.rebuildMatchesLocked(ctx); err != nil {
 		return View{}, err
 	}
 	return service.repository.InventoryView(ctx)
 }
 
 func (service *Service) SetDismissed(ctx context.Context, candidateID string, dismissed bool) error {
+	service.matchMu.Lock()
+	defer service.matchMu.Unlock()
+	// A scan can introduce new links that the saved match groups do not contain yet.
+	if service.matchDirty {
+		if err := service.rebuildMatchesLocked(ctx); err != nil {
+			return err
+		}
+	}
 	selected, found, err := service.repository.MatchCandidate(ctx, candidateID)
 	if err != nil {
 		return err
@@ -445,15 +460,26 @@ func (service *Service) SetDismissed(ctx context.Context, candidateID string, di
 		return ErrCandidateNotFound
 	}
 	left, right := orderedPair(selected.LeftID, selected.RightID)
-	if err := service.repository.SetMatchDismissed(ctx, left, right, dismissed, service.now().UTC()); err != nil {
+	component, err := service.repository.MatchComponent(ctx, left, right)
+	if err != nil {
 		return err
 	}
-	return service.rebuildMatches(ctx)
+	pair := ManualLink{LeftID: left, RightID: right}
+	component.Dismissed = slices.DeleteFunc(component.Dismissed, func(link ManualLink) bool { return link == pair })
+	if dismissed {
+		component.Dismissed = append(component.Dismissed, pair)
+	}
+	result := MatchWithDismissals(component.Items, component.Manual, component.Dismissed, true)
+	return service.repository.SaveMatchDismissal(ctx, pair, dismissed, service.now().UTC(), result)
 }
 
 func (service *Service) rebuildMatches(ctx context.Context) error {
 	service.matchMu.Lock()
 	defer service.matchMu.Unlock()
+	return service.rebuildMatchesLocked(ctx)
+}
+
+func (service *Service) rebuildMatchesLocked(ctx context.Context) error {
 	items, err := service.repository.ListServerItems(ctx)
 	if err != nil {
 		return fmt.Errorf("list inventory for matching: %w", err)
@@ -473,6 +499,17 @@ func (service *Service) rebuildMatches(ctx context.Context) error {
 	if err := service.repository.ReplaceMatchResults(ctx, result); err != nil {
 		return fmt.Errorf("save match results: %w", err)
 	}
+	service.matchDirty = false
+	return nil
+}
+
+func (service *Service) saveInventorySnapshots(ctx context.Context, snapshots []AccountSnapshot) error {
+	service.matchMu.Lock()
+	defer service.matchMu.Unlock()
+	if err := service.repository.ReplaceInventorySnapshots(ctx, snapshots); err != nil {
+		return err
+	}
+	service.matchDirty = true
 	return nil
 }
 
