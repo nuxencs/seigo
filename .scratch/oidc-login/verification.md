@@ -71,6 +71,18 @@ Standards: two findings, both resolved. Spec: one finding, resolved.
 ## Test cleanup
 
 The temporary TSIDP admin grant was removed. The temporary HTTPS listener was
-stopped and the previous empty Serve configuration restored. Test applications
-and containers were stopped. Disposable container data and the offline TSIDP
-node were retained for repeat testing. No credentials were added to the repository.
+stopped and the previous empty Serve configuration restored. After the preview,
+the test applications, containers, volumes, and network were removed. Temporary
+test files and binaries were moved to Trash. The TSIDP test node was removed from
+the tailnet with user approval. No credentials were added to the repository.
+
+## Sign-in layout follow-up
+
+Password login now appears before the OIDC action, with an **Or continue with**
+divider and the OpenID icon. The redundant introduction was removed. The shared
+authentication layout stacks at tablet widths to prevent horizontal clipping.
+
+Targeted lint, the OIDC-only frontend test, type checks, and the production build
+passed. Browser verification covered password and OIDC login, keyboard order,
+desktop, mobile, tablet, and both themes. An independent layout review found no
+unresolved material issues. The user approved the rendered result.

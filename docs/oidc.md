@@ -184,6 +184,9 @@ recovery end existing sessions.
 next sign-in can be immediate. Seigo always waits for a sign-in button click.
 It does not retain provider refresh tokens or perform provider logout.
 
+When both login methods are enabled, the password form appears first. The OIDC
+button appears below the **Or continue with** divider, with the OpenID icon.
+
 A provider outage does not stop synchronization or existing Seigo sessions. It
 also does not enable password login automatically. Retry a failed sign-in when
 the provider is available, or use your configured password or server recovery.

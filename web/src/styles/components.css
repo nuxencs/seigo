@@ -394,11 +394,15 @@
   .auth-summary p { @apply text-[#b9c6cd]; }
   .auth-panel { @apply flex min-h-screen flex-col justify-center p-8; }
   .auth-panel__inner { @apply m-auto w-[min(100%,380px)]; }
+  .auth-panel__header { @apply mb-6; }
   .auth-panel h2 { @apply text-[1.55rem]; }
-  .auth-description { @apply mt-2 mb-6 text-ink-muted; }
+  .auth-description { @apply mt-2 mb-0 text-ink-muted; }
   .credentials-form { @apply grid gap-[0.9rem]; }
-  .oidc-login-button { margin-top: 0.75rem; }
-  .auth-alternative { margin: 1.25rem 0 0.9rem; color: var(--color-ink-muted); font-size: 0.85rem; }
+  .auth-divider { @apply my-6 flex items-center gap-[0.9rem] text-[0.82rem] text-ink-muted; }
+  .auth-divider::before, .auth-divider::after { @apply flex-1 border-t border-line content-['']; }
+  .oidc-login-button { @apply h-auto py-2; }
+  .oidc-login-button svg { @apply size-5 shrink-0; }
+  .oidc-login-button span { @apply min-w-0 [overflow-wrap:anywhere]; }
   .password-field { @apply relative block; }
   .password-field input { @apply pr-[2.6rem]; }
   .password-field .icon-button { @apply absolute top-0.5 right-0.5 border-transparent; }

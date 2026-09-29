@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 type AuthLayoutProps = {
   title: string;
-  description: string;
+  description?: string;
   children: ReactNode;
 };
 
@@ -18,8 +18,10 @@ export function AuthLayout({ title, description, children }: AuthLayoutProps) {
       </section>
       <section className="auth-panel">
         <div className="auth-panel__inner">
-          <h2>{title}</h2>
-          <p className="auth-description">{description}</p>
+          <header className="auth-panel__header">
+            <h2>{title}</h2>
+            {description && <p className="auth-description">{description}</p>}
+          </header>
           {children}
         </div>
       </section>

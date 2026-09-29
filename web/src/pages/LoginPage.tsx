@@ -3,6 +3,7 @@ import { AuthLayout } from "../components/AuthLayout";
 import { CredentialsForm } from "../components/CredentialsForm";
 import { Button } from "../components/Button";
 import { InlineMessage } from "../components/InlineMessage";
+import { OpenIDIcon } from "../components/OpenIDIcon";
 import { api, type LoginMethods } from "../lib/api";
 import { oidcErrorMessage } from "../lib/oidc";
 
@@ -30,14 +31,11 @@ export function LoginPage({ onComplete, methods = { password_enabled: true, oidc
   }
 
   return (
-    <AuthLayout
-      title="Sign in"
-      description="Use the administrator account for this seigo installation."
-    >
+    <AuthLayout title="Sign in">
       {oidcError && <InlineMessage tone="error">{oidcError}</InlineMessage>}
-      {methods.oidc_enabled && <Button className="oidc-login-button" variant="primary" wide onClick={() => window.location.assign("/api/v1/oidc/start")}>Sign in with {methods.provider_name}</Button>}
-      {methods.oidc_enabled && methods.password_enabled && <p className="auth-alternative">Or use your administrator password</p>}
       {methods.password_enabled && <CredentialsForm action="Sign in" busy={busy} error={error} onSubmit={login} />}
+      {methods.oidc_enabled && methods.password_enabled && <div className="auth-divider">Or continue with</div>}
+      {methods.oidc_enabled && <Button className="oidc-login-button" wide onClick={() => window.location.assign("/api/v1/oidc/start")}><OpenIDIcon /><span>Sign in with {methods.provider_name}</span></Button>}
     </AuthLayout>
   );
 }
