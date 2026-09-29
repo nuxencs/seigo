@@ -8,6 +8,10 @@ Use the Docker image or a release binary. Open the configured HTTP address. When
 
 Create the only local administrator account. Use a unique password. `seigo` does not support self-registration or viewer accounts.
 
+You can then connect an identity provider in **Settings > Administrator login**.
+For OIDC-only setup without a local password, configure the complete deployment
+variables before the first start. See [OIDC login and recovery](oidc.md).
+
 ## 3. Connect media servers
 
 Add each Plex, Jellyfin, or Emby server from Servers. Use an administrator token or API key so `seigo` can discover users, libraries, playback state, and active sessions.

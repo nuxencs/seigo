@@ -397,6 +397,8 @@
   .auth-panel h2 { @apply text-[1.55rem]; }
   .auth-description { @apply mt-2 mb-6 text-ink-muted; }
   .credentials-form { @apply grid gap-[0.9rem]; }
+  .oidc-login-button { margin-top: 0.75rem; }
+  .auth-alternative { margin: 1.25rem 0 0.9rem; color: var(--color-ink-muted); font-size: 0.85rem; }
   .password-field { @apply relative block; }
   .password-field input { @apply pr-[2.6rem]; }
   .password-field .icon-button { @apply absolute top-0.5 right-0.5 border-transparent; }

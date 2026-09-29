@@ -23,11 +23,12 @@ function AuthenticatedApp() {
   });
 
   function setAuthenticated(username: string) {
-    queryClient.setQueryData<Bootstrap>(["bootstrap"], {
+    queryClient.setQueryData<Bootstrap>(["bootstrap"], (current) => ({
+      ...current,
       setup_required: false,
       authenticated: true,
       username,
-    });
+    }));
   }
 
   async function logout() {
@@ -62,7 +63,7 @@ function AuthenticatedApp() {
   }
 
   if (!bootstrap.data.authenticated) {
-    return <Suspense fallback={<BootState />}><LoginPage onComplete={setAuthenticated} /></Suspense>;
+    return <Suspense fallback={<BootState />}><LoginPage onComplete={setAuthenticated} methods={bootstrap.data.login_methods} /></Suspense>;
   }
 
   return (

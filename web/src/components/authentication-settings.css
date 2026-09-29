@@ -1,0 +1,19 @@
+.authentication-panel { margin-top: 1rem; }
+.authentication-content { padding: 0.9rem; }
+.authentication-description { margin: 0 0 1rem; color: var(--color-ink-muted); }
+.authentication-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; padding: 0; margin: 0 0 0.9rem; border: 0; min-width: 0; }
+.authentication-wide { grid-column: 1 / -1; }
+.authentication-callback > div { display: flex; gap: 0.55rem; }
+.authentication-callback input { min-width: 0; flex: 1; }
+.authentication-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
+.authentication-actions p, .authentication-password p { margin: 0.5rem 0 0; color: var(--color-ink-muted); font-size: 0.8rem; }
+.authentication-identity { margin: 1rem 0; padding-block: 0.75rem; border-block: 1px solid var(--color-line); }
+.authentication-identity dt { color: var(--color-ink-muted); font-size: 0.78rem; }
+.authentication-identity dd { margin: 0.3rem 0 0; overflow-wrap: anywhere; }
+.authentication-password { margin-top: 1rem; }
+.authentication-password .button { margin-left: 0.5rem; }
+@media (max-width: 560px) {
+  .authentication-fields { grid-template-columns: minmax(0, 1fr); }
+  .authentication-actions { align-items: stretch; flex-direction: column; }
+  .authentication-password .button { margin: 0.5rem 0 0; }
+}

@@ -2,6 +2,29 @@ export type Bootstrap = {
   setup_required: boolean;
   authenticated: boolean;
   username: string;
+  login_methods?: LoginMethods;
+};
+
+export type LoginMethods = {
+  password_enabled: boolean;
+  oidc_enabled: boolean;
+  provider_name: string;
+};
+
+export type OIDCConfiguration = {
+  name: string;
+  issuer_url: string;
+  client_id: string;
+  client_secret: string;
+  public_url: string;
+};
+
+export type AuthenticationSettings = {
+  source: "settings" | "environment";
+  password_enabled: boolean;
+  password_configured: boolean;
+  session_method: "password" | "oidc";
+  oidc: (Omit<OIDCConfiguration, "client_secret"> & { subject: string; callback_url: string; secret_configured: boolean }) | null;
 };
 
 export type Session = {
@@ -449,6 +472,9 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<void>("/api/v1/session", { method: "DELETE" }),
+  authentication: (signal?: AbortSignal) => request<AuthenticationSettings>("/api/v1/authentication", { signal }),
+  linkOIDC: (input: OIDCConfiguration) => request<{ authorization_url: string }>("/api/v1/authentication/oidc", { method: "POST", body: JSON.stringify(input) }),
+  setPasswordLogin: (enabled: boolean) => request<AuthenticationSettings>("/api/v1/authentication/password", { method: "PUT", body: JSON.stringify({ enabled }) }),
   overview: (signal?: AbortSignal) => request<Overview>("/api/v1/overview", { signal }),
   activity: (kind: ActivityKind, offset = 0, signal?: AbortSignal) => {
     const parameters = new URLSearchParams({ kind, offset: String(offset), limit: "50" });

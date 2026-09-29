@@ -144,11 +144,8 @@ func (store *Store) OperatorByUsername(ctx context.Context, username string) (au
 	return operator, nil
 }
 
-func (store *Store) CreateSession(ctx context.Context, digest []byte, operatorID int64, createdAt, expiresAt time.Time) error {
-	query, args, err := store.builder.Insert("operator_sessions").
-		Columns("token_hash", "operator_id", "created_at_unix", "expires_at_unix").
-		Values(digest, operatorID, createdAt.Unix(), expiresAt.Unix()).
-		ToSql()
+func (store *Store) CreateSession(ctx context.Context, session auth.SessionRecord) error {
+	query, args, err := store.sessionInsert(session)
 	if err != nil {
 		return fmt.Errorf("build session insert: %w", err)
 	}
@@ -158,9 +155,16 @@ func (store *Store) CreateSession(ctx context.Context, digest []byte, operatorID
 	return nil
 }
 
+func (store *Store) sessionInsert(session auth.SessionRecord) (string, []any, error) {
+	return store.builder.Insert("operator_sessions").
+		Columns("token_hash", "operator_id", "created_at_unix", "expires_at_unix", "auth_method").
+		Values(session.Digest, session.OperatorID, session.CreatedAt.Unix(), session.ExpiresAt.Unix(), session.Method).
+		ToSql()
+}
+
 func (store *Store) SessionByDigest(ctx context.Context, digest []byte, now time.Time) (auth.Session, error) {
 	query, args, err := store.builder.
-		Select("operator_sessions.operator_id", "operator_accounts.username", "operator_sessions.expires_at_unix").
+		Select("operator_sessions.operator_id", "operator_accounts.username", "operator_sessions.expires_at_unix", "operator_sessions.auth_method").
 		From("operator_sessions").
 		Join("operator_accounts ON operator_accounts.id = operator_sessions.operator_id").
 		Where(sq.Eq{"operator_sessions.token_hash": digest}).
@@ -172,7 +176,7 @@ func (store *Store) SessionByDigest(ctx context.Context, digest []byte, now time
 
 	var session auth.Session
 	var expiresAtUnix int64
-	if err := store.db.QueryRowContext(ctx, query, args...).Scan(&session.OperatorID, &session.Username, &expiresAtUnix); err != nil {
+	if err := store.db.QueryRowContext(ctx, query, args...).Scan(&session.OperatorID, &session.Username, &expiresAtUnix, &session.Method); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return auth.Session{}, ErrNotFound
 		}

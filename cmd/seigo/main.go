@@ -68,6 +68,9 @@ func run(logger zerolog.Logger, applicationConfig config.Config, arguments ...st
 	if err != nil {
 		return err
 	}
+	if err := authService.Configure(ctx, secretManager, applicationConfig.AuthEnvironment); err != nil {
+		return err
+	}
 	providerClient := providers.NewHTTPClient()
 	defer providerClient.CloseIdleConnections()
 	providerRegistry := providers.NewRegistry(providerClient)
@@ -115,8 +118,11 @@ func run(logger zerolog.Logger, applicationConfig config.Config, arguments ...st
 }
 
 func runCommand(ctx context.Context, logger zerolog.Logger, applicationConfig config.Config, arguments []string) error {
+	if len(arguments) == 2 && arguments[0] == "auth" && arguments[1] == "recover" {
+		return recoverAuthentication(ctx, logger, applicationConfig)
+	}
 	if len(arguments) != 2 || arguments[0] != "database" || arguments[1] != "compact" {
-		return errors.New("usage: seigo database compact")
+		return errors.New("usage: seigo database compact | seigo auth recover")
 	}
 	logger.Info().Msg("preparing database maintenance")
 	store, err := storage.Open(ctx, applicationConfig.DatabaseURL)

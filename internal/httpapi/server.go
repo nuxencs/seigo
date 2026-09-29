@@ -74,11 +74,16 @@ func NewServer(dependencies Dependencies, logger zerolog.Logger, cookieSecure bo
 	router.Get("/api/v1/bootstrap", server.bootstrap)
 	router.Post("/api/v1/setup", server.setup)
 	router.Post("/api/v1/session", server.login)
+	router.Get("/api/v1/oidc/start", server.beginOIDC)
+	router.Get(auth.OIDCCallbackPath, server.completeOIDC)
 	router.Post("/api/v1/webhooks/{connectionID}/{secret}", server.receiveWebhook)
 	router.Group(func(protected chi.Router) {
 		protected.Use(server.requireSession)
 		protected.Get("/api/v1/session", server.currentSession)
 		protected.Delete("/api/v1/session", server.logout)
+		protected.Get("/api/v1/authentication", server.authenticationSettings)
+		protected.Post("/api/v1/authentication/oidc", server.linkOIDC)
+		protected.Put("/api/v1/authentication/password", server.setPasswordLogin)
 		protected.Get("/api/v1/overview", server.overview)
 		protected.Get("/api/v1/events", server.activity)
 		protected.Get("/api/v1/connections", server.listConnections)
@@ -179,6 +184,7 @@ func (server *Server) bootstrap(writer http.ResponseWriter, request *http.Reques
 		"setup_required": !configured,
 		"authenticated":  authenticated,
 		"username":       username,
+		"login_methods":  server.auth.LoginMethods(),
 	})
 }
 
@@ -241,7 +247,7 @@ func (server *Server) logout(writer http.ResponseWriter, request *http.Request) 
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
-		Secure:   server.cookieSecure,
+		Secure:   server.cookieSecure || server.auth.RequiresSecureCookie(),
 		SameSite: http.SameSiteStrictMode,
 	})
 	server.actionEvent(request).Msg("operator signed out")
@@ -463,7 +469,7 @@ func (server *Server) setSessionCookie(writer http.ResponseWriter, token string,
 		Path:     "/",
 		Expires:  expiresAt,
 		HttpOnly: true,
-		Secure:   server.cookieSecure,
+		Secure:   server.cookieSecure || server.auth.RequiresSecureCookie(),
 		SameSite: http.SameSiteStrictMode,
 	})
 }

@@ -1,4 +1,5 @@
 import { EmptyState } from "../components/EmptyState";
+import { AuthenticationSettings } from "../components/AuthenticationSettings";
 import { PageHeader } from "../components/PageHeader";
 import { InlineMessage } from "../components/InlineMessage";
 import { PanelHeader } from "../components/PanelHeader";
@@ -76,6 +77,8 @@ export function SettingsPage() {
             </form>
           </section>
         </div>
+
+        <AuthenticationSettings />
 
         <section className="panel table-panel" aria-labelledby="runs-title">
           <PanelHeader id="runs-title" title="Recent checks" actions={<><span>{automation.data?.runs.length ?? 0}</span></>} />

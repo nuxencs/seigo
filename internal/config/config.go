@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nuxencs/seigo/internal/auth"
 	"github.com/rs/zerolog"
 )
 
@@ -20,12 +21,13 @@ const (
 )
 
 type Config struct {
-	Address       string
-	DatabaseURL   string
-	SessionTTL    time.Duration
-	CookieSecure  bool
-	SecretKeyFile string
-	LogLevel      zerolog.Level
+	Address         string
+	DatabaseURL     string
+	SessionTTL      time.Duration
+	CookieSecure    bool
+	SecretKeyFile   string
+	LogLevel        zerolog.Level
+	AuthEnvironment *auth.LoginConfig
 }
 
 func Load() (Config, error) {
@@ -70,6 +72,43 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("SEIGO_DATABASE_URL must use sqlite, postgres, or postgresql scheme")
 	}
 
+	authentication, err := loadAuthentication()
+	if err != nil {
+		return Config{}, err
+	}
+	config.AuthEnvironment = authentication
+	return config, nil
+}
+
+func loadAuthentication() (*auth.LoginConfig, error) {
+	keys := []string{"SEIGO_OIDC_ISSUER_URL", "SEIGO_OIDC_CLIENT_ID", "SEIGO_OIDC_CLIENT_SECRET", "SEIGO_OIDC_SUBJECT", "SEIGO_OIDC_PUBLIC_URL", "SEIGO_OIDC_NAME", "SEIGO_PASSWORD_LOGIN_ENABLED"}
+	present := false
+	for _, key := range keys {
+		if _, exists := os.LookupEnv(key); exists {
+			present = true
+		}
+	}
+	if !present {
+		return nil, nil
+	}
+	config := &auth.LoginConfig{PasswordEnabled: true, OIDC: &auth.OIDCConfig{
+		Name:         valueOrDefault("SEIGO_OIDC_NAME", "OpenID Connect"),
+		IssuerURL:    strings.TrimSpace(os.Getenv("SEIGO_OIDC_ISSUER_URL")),
+		ClientID:     strings.TrimSpace(os.Getenv("SEIGO_OIDC_CLIENT_ID")),
+		ClientSecret: os.Getenv("SEIGO_OIDC_CLIENT_SECRET"),
+		Subject:      os.Getenv("SEIGO_OIDC_SUBJECT"),
+		PublicURL:    strings.TrimSpace(os.Getenv("SEIGO_OIDC_PUBLIC_URL")),
+	}}
+	if raw, exists := os.LookupEnv("SEIGO_PASSWORD_LOGIN_ENABLED"); exists {
+		value, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("SEIGO_PASSWORD_LOGIN_ENABLED must be true or false")
+		}
+		config.PasswordEnabled = value
+	}
+	if err := config.OIDC.Validate(true); err != nil {
+		return nil, fmt.Errorf("invalid environment authentication configuration: %w", err)
+	}
 	return config, nil
 }
 

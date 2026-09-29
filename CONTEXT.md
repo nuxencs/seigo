@@ -4,6 +4,9 @@ This context identifies media across servers and keeps each Person's playback st
 
 ## Language
 
+**Administrator**:
+The single Seigo account with full control of the installation. The Administrator is separate from People and remote accounts.
+
 **Server item**:
 One movie or episode stored in one media-server library. It owns provider identity, media metadata, and match evidence independently of any Person or remote account.
 _Avoid_: Server copy, source item, Person inventory

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nuxencs/seigo/internal/auth"
 	"github.com/nuxencs/seigo/internal/automation"
 	"github.com/nuxencs/seigo/internal/connections"
 	"github.com/nuxencs/seigo/internal/inventory"
@@ -55,7 +56,7 @@ func testOperatorAndSessionStore(t *testing.T, databaseURL string) {
 	}
 
 	digest := []byte("01234567890123456789012345678901")
-	if err := store.CreateSession(context.Background(), digest, operator.ID, now, now.Add(time.Hour)); err != nil {
+	if err := store.CreateSession(context.Background(), auth.SessionRecord{Digest: digest, OperatorID: operator.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour), Method: "password"}); err != nil {
 		t.Fatalf("CreateSession() error = %v", err)
 	}
 	session, err := store.SessionByDigest(context.Background(), digest, now)

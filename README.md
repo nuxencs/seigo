@@ -11,6 +11,7 @@
 - [Installation](docs/installation.md): run with Docker, use a release binary, or build from source.
 - [First setup](docs/first-setup.md): connect servers, link accounts, and review your first sync.
 - [Provider notes](docs/providers.md): credentials, Plex Home users, library selection, and webhooks.
+- [OIDC login](docs/oidc.md): identity providers, local TSIDP testing, and administrator recovery.
 - [Configuration](docs/configuration.md): listen address, database, HTTPS, and logging.
 - [Backup and restore](docs/backup-restore.md) and [upgrades](docs/upgrade.md): keep your data and credentials recoverable.
 - [Development](docs/development.md): local setup, checks, and release builds.
@@ -24,6 +25,7 @@
 - **Media matching**: match movies and episodes across libraries. Review uncertain matches and link media manually.
 - **Playback protection**: skip items that are currently playing. Review contradictory changes instead of silently overwriting them.
 - **Automatic updates**: use scheduled checks, provider webhooks, or **Sync now**. Inspect results and failures in Activity.
+- **Administrator login**: use a local password or connect TSIDP, Authentik, Authelia, or Keycloak through OIDC.
 - **Self-hosted**: run one application with a built-in web interface. Use SQLite by default or connect PostgreSQL.
 
 ## Quick start

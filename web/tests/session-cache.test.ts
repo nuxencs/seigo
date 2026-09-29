@@ -9,6 +9,12 @@ const authenticated: Bootstrap = { setup_required: false, authenticated: true, u
 afterEach(() => queryClient.clear());
 
 describe("clearSession", () => {
+  test("keeps the configured OIDC-only login method after sign-out", async () => {
+    const login_methods = { password_enabled: false, oidc_enabled: true, provider_name: "TSIDP" };
+    queryClient.setQueryData(["bootstrap"], { ...authenticated, login_methods });
+    await clearSession(queryClient);
+    expect(queryClient.getQueryData<Bootstrap>(["bootstrap"])?.login_methods).toEqual(login_methods);
+  });
   test("updates the mounted login-state observer and removes private data", async () => {
     queryClient.setQueryData(["bootstrap"], authenticated);
     queryClient.setQueryData(["overview"], { people: ["Private name"] });

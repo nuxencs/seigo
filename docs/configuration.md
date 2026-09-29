@@ -2,7 +2,8 @@
 
 Set environment variables before starting seigo. Changes require a restart.
 Server connections, linked accounts, sync directions, schedules, and notifications
-are configured in the web interface.
+are configured in the web interface. Administrator OIDC login can use Settings
+or a complete environment configuration. See [OIDC login](oidc.md).
 
 ## Environment variables
 
@@ -47,6 +48,9 @@ message follows when synchronization works again.
 Use a reverse proxy for HTTPS and set `SEIGO_COOKIE_SECURE=true`. Keep this setting
 `false` while accessing seigo directly over HTTP; otherwise the browser cannot send
 the session cookie.
+
+When OIDC uses an HTTPS Seigo URL, session cookies require HTTPS automatically.
+OIDC settings and variables are described in [OIDC login](oidc.md).
 
 There is one administrator account per installation. Media-server accounts linked
 under **People** do not receive a seigo login.
