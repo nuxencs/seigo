@@ -40,3 +40,17 @@ Always run both SQLite and PostgreSQL tests for backend verification. Set `SEIGO
 ## Commit & Pull Request Guidelines
 
 Follow the existing Conventional Commits style: `feat:`, `fix:`, `refactor:`, `perf:`, or `docs:`. PRs should describe behavior changes, link relevant issues, list verification results, and include screenshots for visible changes. Update affected documentation.
+
+## Agent skills
+
+### Issue tracker
+
+Issues use local Markdown under `.scratch/<feature>/`. Before issue work, read `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the five default triage roles. Before triage, read `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use the single-context layout: root `CONTEXT.md` and `docs/adr/`. Before codebase exploration, read `docs/agents/domain.md`.
