@@ -56,7 +56,7 @@ configuration stops startup with an error.
 | --- | --- | --- |
 | `SEIGO_OIDC_ISSUER_URL` | Yes | Exact discovery issuer, including its path and trailing slash if present |
 | `SEIGO_OIDC_CLIENT_ID` | Yes | Confidential client ID |
-| `SEIGO_OIDC_CLIENT_SECRET` | Yes | Client secret, in plaintext to Seigo |
+| `SEIGO_OIDC_CLIENT_SECRET` or `SEIGO_OIDC_CLIENT_SECRET_FILE` | Yes | Client secret, or the path of a file that contains it |
 | `SEIGO_OIDC_SUBJECT` | Yes | Exact administrator `sub` claim |
 | `SEIGO_OIDC_PUBLIC_URL` | Yes | Seigo's browser origin, without a path |
 | `SEIGO_OIDC_NAME` | No | Sign-in button label; defaults to `OpenID Connect`, at most 80 characters |
@@ -80,13 +80,31 @@ Replace the angle-bracket placeholders. Register
 Keep secrets in your deployment's protected environment or secret injection
 mechanism, outside version control.
 
+To keep the client secret out of the environment, set
+`SEIGO_OIDC_CLIENT_SECRET_FILE` to the path of a file that contains only the
+secret, such as a Docker Compose secret at `/run/secrets/seigo-oidc-client-secret`.
+Seigo removes a trailing line break. Set the variable or its `_FILE` form, not both.
+A missing or empty file stops startup with an error.
+
+```yaml
+services:
+  seigo:
+    environment:
+      SEIGO_OIDC_CLIENT_SECRET_FILE: /run/secrets/seigo-oidc-client-secret
+    secrets:
+      - seigo-oidc-client-secret
+secrets:
+  seigo-oidc-client-secret:
+    file: ./secrets/seigo-oidc-client-secret
+```
+
 Explicit OIDC-only setup creates the administrator without a password. Public
 local-account setup cannot claim that installation. With password login enabled,
 a fresh installation retains the local first-run setup. To enable password login
 later on an OIDC-only installation, first create a password with server recovery.
 
-Settings shows the environment configuration as read-only. Removing **all seven
-variables**, including `SEIGO_PASSWORD_LOGIN_ENABLED`, restores the last saved UI
+Settings shows the environment configuration as read-only. Removing **all
+`SEIGO_OIDC_*` variables and `SEIGO_PASSWORD_LOGIN_ENABLED`** restores the last saved UI
 configuration. An identity or login-policy change ends existing sessions. If the
 restored settings have no usable login method, startup requires recovery.
 
@@ -219,7 +237,8 @@ For UI-managed settings, recovery enables password login. For environment-manage
 settings, keep the complete OIDC configuration and explicitly set
 `SEIGO_PASSWORD_LOGIN_ENABLED=true` before restarting. Recovery does not override
 that variable. If your environment configuration is invalid, correct it first or
-remove all seven login variables before recovery and restart.
+remove all `SEIGO_OIDC_*` variables and `SEIGO_PASSWORD_LOGIN_ENABLED` before
+recovery and restart.
 
 For Docker, stop the main container and use a one-off container with the same
 image, volume, database variables, and login variables. For example, with the

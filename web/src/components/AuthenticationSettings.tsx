@@ -72,7 +72,7 @@ function AuthenticationForm({ settings }: { settings: Settings }) {
   }
 
   return <div className="authentication-content">
-    {managed ? <InlineMessage tone="info">Environment variables control these settings. Remove all seven authentication variables, including <code>SEIGO_PASSWORD_LOGIN_ENABLED</code>, to restore the saved settings. Use server recovery if no login method remains.</InlineMessage> : <p className="authentication-description">Connect one identity provider to this administrator account. Only the linked identity can sign in.</p>}
+    {managed ? <InlineMessage tone="info">Environment variables control these settings. Remove all <code>SEIGO_OIDC_*</code> variables and <code>SEIGO_PASSWORD_LOGIN_ENABLED</code> to restore the saved settings. Use server recovery if no login method remains.</InlineMessage> : <p className="authentication-description">Connect one identity provider to this administrator account. Only the linked identity can sign in.</p>}
     <form onSubmit={connect}>
       <fieldset disabled={managed || link.isPending || password.isPending} className="authentication-fields">
         <legend className="sr-only">OIDC provider</legend>

@@ -11,6 +11,7 @@ or a complete environment configuration. See [OIDC login](oidc.md).
 | --- | --- | --- |
 | `SEIGO_ADDR` | `127.0.0.1:7346` | HTTP listen address |
 | `SEIGO_DATABASE_URL` | `sqlite://./seigo.db` | SQLite file URL or PostgreSQL connection URL |
+| `SEIGO_DATABASE_URL_FILE` | None | Path of a file that contains the database URL; use instead of `SEIGO_DATABASE_URL` |
 | `SEIGO_SECRET_KEY_FILE` | `./seigo.key` | Credential encryption key file |
 | `SEIGO_SESSION_TTL` | `168h` | Administrator session lifetime, from `1h` to `720h` |
 | `SEIGO_COOKIE_SECURE` | `false` | Require HTTPS for the session cookie |
@@ -26,8 +27,10 @@ together in your backups. Without the matching key, seigo cannot read the saved
 provider and webhook credentials.
 
 To use PostgreSQL, set `SEIGO_DATABASE_URL` to a `postgres://` or `postgresql://`
-connection URL. The database must already exist and the database user must be able
-to create and update its schema. The key file remains local to seigo and still
+connection URL. Because this URL contains the database password, you can put it
+in a file, such as a Docker Compose secret, and set `SEIGO_DATABASE_URL_FILE` to its
+path. Set the variable or its `_FILE` form, not both. The database must already
+exist and the database user must be able to create and update its schema. The key file remains local to seigo and still
 needs persistent storage. Use one active seigo instance per database.
 
 See [Backup and restore](backup-restore.md) for backup procedures and optional

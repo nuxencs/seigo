@@ -31,9 +31,16 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	databaseURL, _, err := lookupValue("SEIGO_DATABASE_URL")
+	if err != nil {
+		return Config{}, err
+	}
+	if databaseURL = strings.TrimSpace(databaseURL); databaseURL == "" {
+		databaseURL = defaultDatabaseURL
+	}
 	config := Config{
 		Address:       valueOrDefault("SEIGO_ADDR", defaultAddress),
-		DatabaseURL:   valueOrDefault("SEIGO_DATABASE_URL", defaultDatabaseURL),
+		DatabaseURL:   databaseURL,
 		SessionTTL:    defaultSessionTTL,
 		SecretKeyFile: valueOrDefault("SEIGO_SECRET_KEY_FILE", defaultKeyFile),
 		LogLevel:      zerolog.InfoLevel,
@@ -81,8 +88,11 @@ func Load() (Config, error) {
 }
 
 func loadAuthentication() (*auth.LoginConfig, error) {
-	keys := []string{"SEIGO_OIDC_ISSUER_URL", "SEIGO_OIDC_CLIENT_ID", "SEIGO_OIDC_CLIENT_SECRET", "SEIGO_OIDC_SUBJECT", "SEIGO_OIDC_PUBLIC_URL", "SEIGO_OIDC_NAME", "SEIGO_PASSWORD_LOGIN_ENABLED"}
-	present := false
+	clientSecret, present, err := lookupValue("SEIGO_OIDC_CLIENT_SECRET")
+	if err != nil {
+		return nil, err
+	}
+	keys := []string{"SEIGO_OIDC_ISSUER_URL", "SEIGO_OIDC_CLIENT_ID", "SEIGO_OIDC_SUBJECT", "SEIGO_OIDC_PUBLIC_URL", "SEIGO_OIDC_NAME", "SEIGO_PASSWORD_LOGIN_ENABLED"}
 	for _, key := range keys {
 		if _, exists := os.LookupEnv(key); exists {
 			present = true
@@ -95,7 +105,7 @@ func loadAuthentication() (*auth.LoginConfig, error) {
 		Name:         valueOrDefault("SEIGO_OIDC_NAME", "OpenID Connect"),
 		IssuerURL:    strings.TrimSpace(os.Getenv("SEIGO_OIDC_ISSUER_URL")),
 		ClientID:     strings.TrimSpace(os.Getenv("SEIGO_OIDC_CLIENT_ID")),
-		ClientSecret: os.Getenv("SEIGO_OIDC_CLIENT_SECRET"),
+		ClientSecret: clientSecret,
 		Subject:      os.Getenv("SEIGO_OIDC_SUBJECT"),
 		PublicURL:    strings.TrimSpace(os.Getenv("SEIGO_OIDC_PUBLIC_URL")),
 	}}
@@ -110,6 +120,29 @@ func loadAuthentication() (*auth.LoginConfig, error) {
 		return nil, fmt.Errorf("invalid environment authentication configuration: %w", err)
 	}
 	return config, nil
+}
+
+// lookupValue reads key, or the file named by key_FILE for secrets mounted by
+// Docker or another secret manager. The boolean reports whether either is set.
+func lookupValue(key string) (string, bool, error) {
+	value, direct := os.LookupEnv(key)
+	path, fromFile := os.LookupEnv(key + "_FILE")
+	if !fromFile {
+		return value, direct, nil
+	}
+	if direct {
+		return "", true, fmt.Errorf("set %s or %s_FILE, not both", key, key)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return "", true, fmt.Errorf("read %s_FILE: %w", key, err)
+	}
+	// Secret files usually end with a newline that is not part of the value.
+	value = strings.TrimRight(string(contents), "\r\n")
+	if value == "" {
+		return "", true, fmt.Errorf("%s_FILE names an empty file", key)
+	}
+	return value, true, nil
 }
 
 func valueOrDefault(key, fallback string) string {
