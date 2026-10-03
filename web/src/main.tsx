@@ -1,24 +1,17 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { LazyMotion } from "motion/react";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { router } from "./router";
+import { createQueryClient } from "./lib/query-client";
 import { ThemeProvider } from "./lib/theme";
 import { initializeTheme } from "./lib/theme-state";
 import { ToastProvider } from "./lib/toast";
 import "sonner/dist/styles.css";
 import "./styles/app.css";
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: true,
-      retry: 1,
-      staleTime: 15_000,
-    },
-  },
-});
+const queryClient = createQueryClient();
 
 const loadMotionFeatures = () => import("./lib/motion").then((module) => module.default);
 
