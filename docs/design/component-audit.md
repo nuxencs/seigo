@@ -1,6 +1,6 @@
 # Shared component audit
 
-Scope: the seven production app pages, authentication, dialogs, and account linking. Prototype layouts remain trial surfaces.
+Scope: the seven production app pages, authentication, dialogs, and account linking.
 
 | Shared purpose | Component | Current use |
 | --- | --- | --- |
