@@ -487,6 +487,101 @@ func TestDeletePersonRejectsActiveInventoryScan(t *testing.T) {
 	}
 }
 
+func TestDeletePersonRejectsActiveSynchronization(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "seigo.db"))
+	if err != nil {
+		t.Fatalf("storage.Open() error = %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	secretManager, err := secrets.New(bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatalf("secrets.New() error = %v", err)
+	}
+	adapter := &blockingPlaybackFixture{started: make(chan struct{}, 1), release: make(chan struct{})}
+	registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{providers.Jellyfin: adapter})
+	connectionService := connections.NewService(store, registry, secretManager)
+	peopleService := people.NewService(store)
+	inventoryService := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
+	syncService := syncdomain.NewService(store, inventoryService, connectionService, peopleService, registry, zerolog.Nop())
+	connection, err := connectionService.Create(ctx, connections.CreateInput{
+		Kind: providers.Jellyfin, Name: "Living Room", BaseURL: "http://jellyfin:8096", Token: "provider-token",
+	})
+	if err != nil {
+		t.Fatalf("connections.Create() error = %v", err)
+	}
+	person, err := peopleService.Create(ctx, "Alex")
+	if err != nil {
+		t.Fatalf("people.Create() error = %v", err)
+	}
+	if _, err := peopleService.MapAccount(ctx, person.ID, connection.Accounts[0].ID); err != nil {
+		t.Fatalf("people.MapAccount() error = %v", err)
+	}
+
+	// A webhook reconcile holds the sync operation lock without marking an inventory scan as running.
+	reconciled := make(chan error, 1)
+	go func() {
+		_, err := syncService.ReconcileWebhook(ctx, syncdomain.PlaybackRefreshHint{
+			ConnectionID: connection.ID, AccountRemoteID: "user-1", RemoteItemID: "arrival",
+		})
+		reconciled <- err
+	}()
+	select {
+	case <-adapter.started:
+	case <-time.After(time.Second):
+		t.Fatal("webhook synchronization did not start")
+	}
+	releaseSync := func() {
+		select {
+		case <-adapter.release:
+		default:
+			close(adapter.release)
+		}
+	}
+	t.Cleanup(releaseSync)
+
+	server := httptest.NewServer(NewServer(Dependencies{
+		Auth: auth.NewService(store, time.Hour), Connections: connectionService, People: peopleService,
+		Inventory: inventoryService, Sync: syncService, Store: store,
+	}, zerolog.Nop(), false))
+	t.Cleanup(server.Close)
+	setupResponse := sendJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/setup", map[string]string{
+		"username": "operator", "password": "correct horse battery staple",
+	}, nil)
+	sessionCookie := setupResponse.Cookies()[0]
+	_ = setupResponse.Body.Close()
+
+	startedAt := time.Now()
+	response := sendJSON(t, server.Client(), http.MethodDelete, server.URL+"/api/v1/people/"+person.ID, nil, sessionCookie)
+	var problem struct {
+		Code string `json:"code"`
+	}
+	decodeErr := json.UnmarshalRead(response.Body, &problem)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusConflict || decodeErr != nil || problem.Code != "sync_in_progress" {
+		t.Fatalf("delete during sync = %d %q (%v), want %d sync_in_progress", response.StatusCode, problem.Code, decodeErr, http.StatusConflict)
+	}
+	if elapsed := time.Since(startedAt); elapsed > 500*time.Millisecond {
+		t.Fatalf("delete during sync took %v, want a prompt response", elapsed)
+	}
+	listed, err := peopleService.List(ctx)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("people.List() after rejected delete = %#v, %v", listed, err)
+	}
+
+	releaseSync()
+	select {
+	case <-reconciled:
+	case <-time.After(time.Second):
+		t.Fatal("webhook synchronization did not finish")
+	}
+	response = sendJSON(t, server.Client(), http.MethodDelete, server.URL+"/api/v1/people/"+person.ID, nil, sessionCookie)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete after sync status = %d, want %d", response.StatusCode, http.StatusNoContent)
+	}
+}
+
 func TestPlexHomeCredentialProvisioningFlow(t *testing.T) {
 	t.Parallel()
 	store, err := storage.Open(context.Background(), "sqlite://"+filepath.Join(t.TempDir(), "seigo.db"))
@@ -704,6 +799,22 @@ func (fixture *blockingInventoryFixture) ReadInventory(ctx context.Context, _ pr
 		return nil, ctx.Err()
 	case <-fixture.release:
 		return []providers.InventoryItem{{RemoteID: "arrival", Type: providers.MediaMovie, Title: "Arrival"}}, nil
+	}
+}
+
+type blockingPlaybackFixture struct {
+	fixtureAdapter
+	started chan struct{}
+	release chan struct{}
+}
+
+func (fixture *blockingPlaybackFixture) ReadPlayback(ctx context.Context, _ providers.PlaybackReadRequest) (providers.Playback, bool, error) {
+	fixture.started <- struct{}{}
+	select {
+	case <-ctx.Done():
+		return providers.Playback{}, false, ctx.Err()
+	case <-fixture.release:
+		return providers.Playback{}, false, nil
 	}
 }
 

@@ -20,6 +20,7 @@ var (
 	ErrPersonNotFound  = errors.New("Person not found")
 	ErrBaselineInvalid = errors.New("baseline account is not mapped to this Person")
 	ErrPlanNotFound    = errors.New("sync plan not found")
+	ErrBusy            = errors.New("a synchronization operation is in progress")
 )
 
 type Repository interface {
@@ -64,6 +65,17 @@ func NewService(repository Repository, inventoryService *inventory.Service, conn
 		repository: repository, inventory: inventoryService, connections: connectionService,
 		people: peopleService, providers: registry, logger: logger, now: time.Now,
 	}
+}
+
+// RunIfIdle runs a local data mutation only when no reconcile, initial sync, or
+// conflict resolution holds operationMu. It fails fast with ErrBusy instead of
+// waiting, because those operations can run for minutes.
+func (service *Service) RunIfIdle(operation func() error) error {
+	if !service.operationMu.TryLock() {
+		return ErrBusy
+	}
+	defer service.operationMu.Unlock()
+	return operation()
 }
 
 func (service *Service) Preview(ctx context.Context, personID, baselineAccountID string) (Plan, error) {

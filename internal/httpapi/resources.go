@@ -564,13 +564,21 @@ func (server *Server) deletePerson(writer http.ResponseWriter, request *http.Req
 	startedAt := time.Now()
 	server.actionEvent(request).Str("person_id", personID).Msg("person removal started")
 	remove := func() error { return server.people.Delete(request.Context(), personID) }
-	var err error
 	if server.inventory != nil {
-		err = server.inventory.RunIfIdle(remove)
-	} else {
-		err = remove()
+		removeData := remove
+		remove = func() error { return server.inventory.RunIfIdle(removeData) }
 	}
-	if err != nil {
+	if server.sync != nil {
+		// Sync operations take their lock before the inventory scan lock; keep that order to avoid deadlocks.
+		removeIfInventoryIdle := remove
+		remove = func() error { return server.sync.RunIfIdle(removeIfInventoryIdle) }
+	}
+	if err := remove(); err != nil {
+		if errors.Is(err, syncdomain.ErrBusy) {
+			server.actionEvent(request).Str("person_id", personID).Msg("person removal blocked by synchronization")
+			writeProblem(writer, http.StatusConflict, "sync_in_progress", "Wait for the synchronization to finish, then remove this Person.")
+			return
+		}
 		if errors.Is(err, inventory.ErrScanInProgress) {
 			server.actionEvent(request).Str("person_id", personID).Msg("person removal blocked by inventory scan")
 			writeProblem(writer, http.StatusConflict, "inventory_scan_in_progress", "Wait for the inventory scan to finish, then remove this Person.")
