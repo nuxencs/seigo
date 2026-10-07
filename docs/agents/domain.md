@@ -2,12 +2,12 @@
 
 This repository uses a single-context layout:
 
-- `CONTEXT.md`: domain vocabulary.
+- `GLOSSARY.md`: domain vocabulary.
 - `docs/adr/`: architecture decisions.
 
 ## Before codebase exploration
 
-Read root `CONTEXT.md` and the ADRs relevant to the work.
+Read root `GLOSSARY.md` and the ADRs relevant to the work.
 
 If a domain document is absent, continue silently. The
 `domain-modeling` skill creates documents when terms or decisions
@@ -15,7 +15,7 @@ are resolved.
 
 ## Use the domain vocabulary
 
-Use terms from `CONTEXT.md` in issue titles, proposals, hypotheses,
+Use terms from `GLOSSARY.md` in issue titles, proposals, hypotheses,
 and test names. Respect the synonyms that the glossary marks
 to avoid.
 

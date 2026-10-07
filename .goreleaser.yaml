@@ -35,7 +35,7 @@ archives:
       - LICENSE
       - README.md
       - SECURITY.md
-      - CONTEXT.md
+      - GLOSSARY.md
       - docs/**
 
 checksum:

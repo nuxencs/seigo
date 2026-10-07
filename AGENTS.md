@@ -11,7 +11,7 @@ Seigo synchronizes watch progress across Plex, Jellyfin, and Emby.
 - `internal/webui/dist/`: generated frontend assets embedded in the Go binary.
 - `docs/`: user guides, architecture decisions, and screenshots in `docs/assets/`.
 
-Read `CONTEXT.md` and `docs/adr/` before changing domain behavior; consult `DESIGN.md` for interface changes.
+Read `GLOSSARY.md` and `docs/adr/` before changing domain behavior; consult `DESIGN.md` for interface changes.
 
 ## Build, Test, and Development Commands
 
@@ -53,4 +53,4 @@ Use the five default triage roles. Before triage, read `docs/agents/triage-label
 
 ### Domain docs
 
-Use the single-context layout: root `CONTEXT.md` and `docs/adr/`. Before codebase exploration, read `docs/agents/domain.md`.
+Use the single-context layout: root `GLOSSARY.md` and `docs/adr/`. Before codebase exploration, read `docs/agents/domain.md`.

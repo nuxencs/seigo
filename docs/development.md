@@ -39,7 +39,7 @@ if this variable is missing. CI starts PostgreSQL and sets this variable.
 
 The backend uses Go and Chi. The frontend uses React, TanStack Router, Query, Form,
 and Table, Tailwind CSS, and Motion. Domain terms and design decisions are recorded
-in [CONTEXT.md](../CONTEXT.md) and the [ADRs](adr).
+in [GLOSSARY.md](../GLOSSARY.md) and the [ADRs](adr).
 
 ## Match review updates
 
