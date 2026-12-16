@@ -1,6 +1,15 @@
-<h1 align="center">seigo</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
+    <img alt="seigo" src="docs/assets/logo-light.svg" width="240">
+  </picture>
+</h1>
 
-<p align="center">Keep your watch progress in sync across Plex, Jellyfin, and Emby.</p>
+<p align="center">
+  <sub><em>say-go</em> · /ˈseɪ.ɡoʊ/</sub><br>
+  Keep your watch progress in sync across Plex, Jellyfin, and Emby.
+</p>
 
 <div align="center">
   <img src="docs/assets/overview-framed.webp" alt="seigo Overview with connected media servers, linked people, and recent sync activity using example data" width="100%">
