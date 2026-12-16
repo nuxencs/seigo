@@ -15,8 +15,7 @@ Removing access at the provider does not end an existing Seigo session before
 expiry. Recovery or replacement of the linked identity revokes existing
 sessions. Sign-out ends only the current Seigo session.
 
-This extends the local-only authentication assumption in the
-[original design intent](../design/intent.md#technical-givens). Password login
+This extends the original local-only authentication design. Password login
 remains enabled by default but can be disabled after a successful OIDC login.
 Explicit environment configuration can also establish OIDC-only first-run
 setup with a specified administrator subject.
