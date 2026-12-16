@@ -11,6 +11,7 @@ import (
 	"github.com/nuxencs/seigo/internal/automation"
 	"github.com/nuxencs/seigo/internal/inventory"
 	"github.com/nuxencs/seigo/internal/people"
+	"github.com/nuxencs/seigo/internal/storage"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
 )
 
@@ -35,9 +36,10 @@ const (
 )
 
 type activityQuery struct {
-	Kind   string
-	Offset int
-	Limit  int
+	Kind      string
+	Offset    int
+	Limit     int
+	SkipCount bool
 }
 
 type activityPagination struct {
@@ -211,7 +213,15 @@ func (server *Server) activityFeed(request *http.Request, query activityQuery) (
 }
 
 func (server *Server) storedActivityFeed(ctx context.Context, query activityQuery) (activityPage, error) {
-	references, total, err := server.store.ActivityPage(ctx, query.Kind, query.Offset, query.Limit)
+	var references []storage.ActivityReference
+	var total int
+	var err error
+	if query.SkipCount {
+		references, err = server.store.ActivityRecent(ctx, query.Kind, query.Offset, query.Limit)
+		total = len(references)
+	} else {
+		references, total, err = server.store.ActivityPage(ctx, query.Kind, query.Offset, query.Limit)
+	}
 	if err != nil {
 		return activityPage{}, err
 	}

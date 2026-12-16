@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -118,7 +119,7 @@ func (adapter *MediaBrowserAdapter) ReadInventory(ctx context.Context, request I
 	}
 	seriesIDs := make(map[string][]ProviderID)
 	pages := make([][]convertedItem, 0)
-	itemCount, readCount := 0, 0
+	itemCount, readCount, totalRecordCount := 0, 0, 0
 	for start := 0; ; start += pageSize {
 		query := url.Values{}
 		query.Set("ParentId", request.LibraryRemoteID)
@@ -127,6 +128,9 @@ func (adapter *MediaBrowserAdapter) ReadInventory(ctx context.Context, request I
 		query.Set("Fields", "ProviderIds,Path,ProductionYear,SeriesId,SeriesName,ParentIndexNumber,IndexNumber,RunTimeTicks")
 		query.Set("EnableImages", "false")
 		query.Set("EnableUserData", "true")
+		if start > 0 && totalRecordCount > 0 {
+			query.Set("EnableTotalRecordCount", "false")
+		}
 		query.Set("StartIndex", strconv.Itoa(start))
 		query.Set("Limit", strconv.Itoa(pageSize))
 		var response struct {
@@ -136,6 +140,9 @@ func (adapter *MediaBrowserAdapter) ReadInventory(ctx context.Context, request I
 		path := "/Users/" + url.PathEscape(request.AccountRemoteID) + "/Items?" + query.Encode()
 		if err := adapter.client.getJSON(ctx, request.Endpoint, path, &response); err != nil {
 			return nil, err
+		}
+		if response.TotalRecordCount > totalRecordCount {
+			totalRecordCount = response.TotalRecordCount
 		}
 		page := make([]convertedItem, 0, len(response.Items))
 		for _, value := range response.Items {
@@ -153,25 +160,18 @@ func (adapter *MediaBrowserAdapter) ReadInventory(ctx context.Context, request I
 			default:
 				continue
 			}
-			lastPlayedAt, _ := time.Parse(time.RFC3339Nano, value.UserData.LastPlayedDate)
-			status := PlaybackUnwatched
-			if value.UserData.Played {
-				status = PlaybackWatched
-			} else if value.UserData.PlaybackPositionTicks > 0 {
-				status = PlaybackInProgress
-			}
 			page = append(page, convertedItem{seriesID: value.SeriesID, item: InventoryItem{
 				RemoteID: value.ID, Type: mediaType, Title: value.Name, Year: value.ProductionYear,
 				SeriesTitle: value.SeriesName, SeasonNumber: value.ParentIndexNumber, EpisodeNumber: value.IndexNumber,
 				DurationMS: value.RunTimeTicks / 10_000, Path: value.Path,
 				DirectIDs: normalizeProviderIDs(value.ProviderIDs),
-				Playback:  Playback{Status: status, PositionMS: value.UserData.PlaybackPositionTicks / 10_000, DurationMS: value.RunTimeTicks / 10_000, LastPlayedAt: lastPlayedAt},
+				Playback:  mediaBrowserPlayback(value.RunTimeTicks, value.UserData.Played, value.UserData.PlaybackPositionTicks, value.UserData.LastPlayedDate),
 			}})
 		}
 		pages = append(pages, page)
 		itemCount += len(page)
 		readCount += len(response.Items)
-		if len(response.Items) < pageSize || readCount >= response.TotalRecordCount {
+		if len(response.Items) < pageSize || (totalRecordCount > 0 && readCount >= totalRecordCount) {
 			break
 		}
 	}
@@ -184,6 +184,179 @@ func (adapter *MediaBrowserAdapter) ReadInventory(ctx context.Context, request I
 		}
 	}
 	return result, nil
+}
+
+type mediaBrowserPlaybackItem struct {
+	ID           string `json:"Id"`
+	RunTimeTicks int64  `json:"RunTimeTicks"`
+	UserData     struct {
+		Played                bool   `json:"Played"`
+		PlaybackPositionTicks int64  `json:"PlaybackPositionTicks"`
+		LastPlayedDate        string `json:"LastPlayedDate"`
+	} `json:"UserData"`
+}
+
+func (adapter *MediaBrowserAdapter) ReadAccountPlayback(ctx context.Context, request InventoryRequest) ([]PlaybackRecord, error) {
+	records := make([]PlaybackRecord, 0)
+	if err := adapter.readPlaybackPages(ctx, request, "", func(items []mediaBrowserPlaybackItem) {
+		for _, value := range items {
+			if value.ID == "" {
+				continue
+			}
+			records = append(records, PlaybackRecord{
+				RemoteID: value.ID,
+				Playback: mediaBrowserPlayback(value.RunTimeTicks, value.UserData.Played, value.UserData.PlaybackPositionTicks, value.UserData.LastPlayedDate),
+			})
+		}
+	}); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (adapter *MediaBrowserAdapter) ReadActivePlayback(ctx context.Context, request InventoryRequest) ([]PlaybackRecord, error) {
+	seen := make(map[string]struct{})
+	records := make([]PlaybackRecord, 0)
+	collect := func(filter string) error {
+		return adapter.readPlaybackPages(ctx, request, filter, func(items []mediaBrowserPlaybackItem) {
+			for _, value := range items {
+				if value.ID == "" {
+					continue
+				}
+				if _, exists := seen[value.ID]; exists {
+					continue
+				}
+				seen[value.ID] = struct{}{}
+				records = append(records, PlaybackRecord{
+					RemoteID: value.ID,
+					Playback: mediaBrowserPlayback(value.RunTimeTicks, value.UserData.Played, value.UserData.PlaybackPositionTicks, value.UserData.LastPlayedDate),
+				})
+			}
+		})
+	}
+	if err := collect("IsPlayed"); err != nil {
+		return nil, err
+	}
+	if err := collect("IsResumable"); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (adapter *MediaBrowserAdapter) SupportsAccountWidePoll() bool {
+	return true
+}
+
+func (adapter *MediaBrowserAdapter) ReadRecentWatched(ctx context.Context, request InventoryRequest, start, limit int) (WatchedHeadPage, error) {
+	query := url.Values{}
+	if request.LibraryRemoteID != "" {
+		query.Set("ParentId", request.LibraryRemoteID)
+	}
+	query.Set("Recursive", "true")
+	query.Set("IncludeItemTypes", "Movie,Episode")
+	query.Set("Filters", "IsPlayed")
+	query.Set("SortBy", "DatePlayed")
+	query.Set("SortOrder", "Descending")
+	query.Set("EnableImages", "false")
+	query.Set("EnableUserData", "true")
+	query.Set("EnableTotalRecordCount", "true")
+	query.Set("StartIndex", strconv.Itoa(start))
+	query.Set("Limit", strconv.Itoa(limit))
+	var response struct {
+		Items            []mediaBrowserPlaybackItem `json:"Items"`
+		TotalRecordCount int                        `json:"TotalRecordCount"`
+	}
+	path := "/Users/" + url.PathEscape(request.AccountRemoteID) + "/Items?" + query.Encode()
+	if err := adapter.client.getJSON(ctx, request.Endpoint, path, &response); err != nil {
+		return WatchedHeadPage{}, err
+	}
+	records := make([]PlaybackRecord, 0, len(response.Items))
+	for _, value := range response.Items {
+		if value.ID == "" {
+			continue
+		}
+		records = append(records, PlaybackRecord{
+			RemoteID: value.ID,
+			Playback: mediaBrowserPlayback(value.RunTimeTicks, value.UserData.Played, value.UserData.PlaybackPositionTicks, value.UserData.LastPlayedDate),
+		})
+	}
+	return WatchedHeadPage{
+		TotalWatched: response.TotalRecordCount,
+		Records:      records,
+	}, nil
+}
+
+func (adapter *MediaBrowserAdapter) ReadInProgress(ctx context.Context, request InventoryRequest) ([]PlaybackRecord, error) {
+	records := make([]PlaybackRecord, 0)
+	if err := adapter.readPlaybackPages(ctx, request, "IsResumable", func(items []mediaBrowserPlaybackItem) {
+		for _, value := range items {
+			if value.ID == "" {
+				continue
+			}
+			records = append(records, PlaybackRecord{
+				RemoteID: value.ID,
+				Playback: mediaBrowserPlayback(value.RunTimeTicks, value.UserData.Played, value.UserData.PlaybackPositionTicks, value.UserData.LastPlayedDate),
+			})
+		}
+	}); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (adapter *MediaBrowserAdapter) readPlaybackPages(
+	ctx context.Context,
+	request InventoryRequest,
+	filter string,
+	visit func([]mediaBrowserPlaybackItem),
+) error {
+	const pageSize = 2000
+	for start := 0; ; start += pageSize {
+		query := url.Values{}
+		if request.LibraryRemoteID != "" {
+			query.Set("ParentId", request.LibraryRemoteID)
+		}
+		query.Set("Recursive", "true")
+		query.Set("IncludeItemTypes", "Movie,Episode")
+		if filter != "" {
+			query.Set("Filters", filter)
+		}
+		query.Set("EnableImages", "false")
+		query.Set("EnableUserData", "true")
+		query.Set("EnableTotalRecordCount", "false")
+		query.Set("StartIndex", strconv.Itoa(start))
+		query.Set("Limit", strconv.Itoa(pageSize))
+		var response struct {
+			Items []mediaBrowserPlaybackItem `json:"Items"`
+		}
+		path := "/Users/" + url.PathEscape(request.AccountRemoteID) + "/Items?" + query.Encode()
+		if err := adapter.client.getJSON(ctx, request.Endpoint, path, &response); err != nil {
+			return err
+		}
+		visit(response.Items)
+		// With EnableTotalRecordCount=false, Jellyfin 12+ sets TotalRecordCount to
+		// len(Items) for the current page, so paginate solely by page size.
+		if len(response.Items) < pageSize {
+			break
+		}
+	}
+	return nil
+}
+
+func mediaBrowserPlayback(runTimeTicks int64, played bool, positionTicks int64, lastPlayedDate string) Playback {
+	lastPlayedAt, _ := time.Parse(time.RFC3339Nano, lastPlayedDate)
+	status := PlaybackUnwatched
+	if played {
+		status = PlaybackWatched
+	} else if positionTicks > 0 {
+		status = PlaybackInProgress
+	}
+	return Playback{
+		Status:       status,
+		PositionMS:   positionTicks / 10_000,
+		DurationMS:   runTimeTicks / 10_000,
+		LastPlayedAt: lastPlayedAt,
+	}
 }
 
 func (adapter *MediaBrowserAdapter) WritePlaybackState(ctx context.Context, request StateWriteRequest) error {
@@ -225,22 +398,15 @@ func (adapter *MediaBrowserAdapter) ReadPlayback(ctx context.Context, request Pl
 	}
 	requestPath := "/Users/" + url.PathEscape(request.AccountRemoteID) + "/Items/" + url.PathEscape(request.RemoteItemID)
 	if err := adapter.client.getJSON(ctx, request.Endpoint, requestPath, &response); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return Playback{}, false, nil
+		}
 		return Playback{}, false, err
 	}
 	if response.ID == "" {
 		return Playback{}, false, nil
 	}
-	lastPlayedAt, _ := time.Parse(time.RFC3339Nano, response.UserData.LastPlayedDate)
-	status := PlaybackUnwatched
-	if response.UserData.Played {
-		status = PlaybackWatched
-	} else if response.UserData.PlaybackPositionTicks > 0 {
-		status = PlaybackInProgress
-	}
-	return Playback{
-		Status: status, PositionMS: response.UserData.PlaybackPositionTicks / 10_000,
-		DurationMS: response.RunTimeTicks / 10_000, LastPlayedAt: lastPlayedAt,
-	}, true, nil
+	return mediaBrowserPlayback(response.RunTimeTicks, response.UserData.Played, response.UserData.PlaybackPositionTicks, response.UserData.LastPlayedDate), true, nil
 }
 
 func (adapter *MediaBrowserAdapter) ActiveSessions(ctx context.Context, request ActiveSessionRequest) ([]ActiveSession, error) {

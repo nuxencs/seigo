@@ -162,6 +162,9 @@ func mergeRequests(pending *reconcileRequest, incoming reconcileRequest) {
 	}
 	if len(pending.hints) == 0 || len(incoming.hints) == 0 {
 		pending.hints = nil
+		if pending.trigger == TriggerPoll && incoming.trigger != TriggerPoll && len(incoming.hints) == 0 {
+			pending.trigger = incoming.trigger
+		}
 		if pending.fallbackReason == "" {
 			pending.fallbackReason = incoming.fallbackReason
 		}

@@ -111,15 +111,20 @@ type Repository interface {
 }
 
 type Service struct {
-	repository  Repository
-	providers   *providers.Registry
-	secrets     *secrets.Manager
-	now         func() time.Time
-	directionMu sync.RWMutex
+	repository     Repository
+	providers      *providers.Registry
+	secrets        *secrets.Manager
+	now            func() time.Time
+	directionMu    sync.RWMutex
+	accountCacheMu sync.RWMutex
+	accountCache   map[string]RemoteAccount
 }
 
 func NewService(repository Repository, registry *providers.Registry, secretManager *secrets.Manager) *Service {
-	return &Service{repository: repository, providers: registry, secrets: secretManager, now: time.Now}
+	return &Service{
+		repository: repository, providers: registry, secrets: secretManager,
+		now: time.Now, accountCache: make(map[string]RemoteAccount),
+	}
 }
 
 func (service *Service) Create(ctx context.Context, input CreateInput) (Connection, error) {
@@ -229,7 +234,13 @@ func (service *Service) List(ctx context.Context) ([]Connection, error) {
 }
 
 func (service *Service) Delete(ctx context.Context, connectionID string) error {
-	return service.repository.DeleteConnection(ctx, connectionID)
+	service.directionMu.Lock()
+	defer service.directionMu.Unlock()
+	err := service.repository.DeleteConnection(ctx, connectionID)
+	service.accountCacheMu.Lock()
+	clear(service.accountCache)
+	service.accountCacheMu.Unlock()
+	return err
 }
 
 // SetAccountSyncDirection clears the override when direction is nil.
@@ -243,7 +254,18 @@ func (service *Service) SetAccountSyncDirection(ctx context.Context, accountID s
 	if err := service.repository.UpdateRemoteAccountSyncDirection(ctx, accountID, direction); err != nil {
 		return RemoteAccount{}, err
 	}
-	return service.repository.RemoteAccount(ctx, accountID)
+	account, err := service.repository.RemoteAccount(ctx, accountID)
+	service.accountCacheMu.Lock()
+	if err == nil {
+		if service.accountCache == nil {
+			service.accountCache = make(map[string]RemoteAccount)
+		}
+		service.accountCache[accountID] = account
+	} else {
+		delete(service.accountCache, accountID)
+	}
+	service.accountCacheMu.Unlock()
+	return account, err
 }
 
 func (service *Service) SetConnectionSyncDirection(ctx context.Context, connectionID string, direction SyncDirection) (Connection, error) {
@@ -255,6 +277,9 @@ func (service *Service) SetConnectionSyncDirection(ctx context.Context, connecti
 	if err := service.repository.UpdateConnectionSyncDirection(ctx, connectionID, direction); err != nil {
 		return Connection{}, err
 	}
+	service.accountCacheMu.Lock()
+	clear(service.accountCache)
+	service.accountCacheMu.Unlock()
 	connection, err := service.repository.Connection(ctx, connectionID)
 	if err != nil {
 		return Connection{}, err
@@ -267,9 +292,21 @@ func (service *Service) SetConnectionSyncDirection(ctx context.Context, connecti
 func (service *Service) WritePlaybackState(ctx context.Context, accountID string, request providers.StateWriteRequest) error {
 	service.directionMu.RLock()
 	defer service.directionMu.RUnlock()
-	account, err := service.repository.RemoteAccount(ctx, accountID)
-	if err != nil {
-		return err
+	service.accountCacheMu.RLock()
+	account, cached := service.accountCache[accountID]
+	service.accountCacheMu.RUnlock()
+	if !cached {
+		loaded, err := service.repository.RemoteAccount(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		service.accountCacheMu.Lock()
+		if service.accountCache == nil {
+			service.accountCache = make(map[string]RemoteAccount)
+		}
+		service.accountCache[accountID] = loaded
+		service.accountCacheMu.Unlock()
+		account = loaded
 	}
 	if account.SyncDirection != SendAndReceive {
 		return ErrAccountSendOnly
@@ -477,6 +514,9 @@ func (service *Service) buildSnapshot(ctx context.Context, connection Connection
 	if err := service.repository.SaveConnectionSnapshot(ctx, connection); err != nil {
 		return Connection{}, fmt.Errorf("save connection: %w", err)
 	}
+	service.accountCacheMu.Lock()
+	clear(service.accountCache)
+	service.accountCacheMu.Unlock()
 	saved, err := service.repository.Connection(ctx, connection.ID)
 	if err != nil {
 		return Connection{}, fmt.Errorf("reload connection: %w", err)

@@ -9,6 +9,7 @@ import (
 
 	sq "github.com/Masterminds/squirrel"
 
+	"github.com/nuxencs/seigo/internal/inventory"
 	"github.com/nuxencs/seigo/internal/providers"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
 )
@@ -37,6 +38,90 @@ func (store *Store) LatestObservedBySource(ctx context.Context) (map[string]sync
 		}
 	}
 	return result, rows.Err()
+}
+
+// LatestObservedForSources returns the newest observed playback record for only
+// the requested account items, avoiding a full scan of playback_observations.
+func (store *Store) LatestObservedForSources(ctx context.Context, accountItemIDs []string) (map[string]syncdomain.Observation, error) {
+	result := make(map[string]syncdomain.Observation, len(accountItemIDs))
+	unique := uniqueStrings(accountItemIDs)
+	if len(unique) == 0 {
+		return result, nil
+	}
+	for start := 0; start < len(unique); start += 500 {
+		end := min(start+500, len(unique))
+		query, args, err := store.observationSelect().
+			Where(sq.Eq{"account_item_id": unique[start:end], "event_kind": "observed"}).
+			OrderBy("recorded_at_unix_nano DESC").ToSql()
+		if err != nil {
+			return nil, fmt.Errorf("build scoped observations query: %w", err)
+		}
+		rows, err := store.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("query scoped observations: %w", err)
+		}
+		for rows.Next() {
+			observation, err := scanObservation(rows)
+			if err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("scan scoped observation: %w", err)
+			}
+			if observation.AccountItemID != "" {
+				if _, exists := result[observation.AccountItemID]; !exists {
+					result[observation.AccountItemID] = observation
+				}
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return nil, fmt.Errorf("close scoped observations: %w", err)
+		}
+	}
+	return result, nil
+}
+
+// PendingPropagationGroups returns (person_id, canonical_id) groups that still
+// have failed or active-deferred propagation writes or open playback conflicts.
+func (store *Store) PendingPropagationGroups(ctx context.Context) ([]inventory.PlaybackGroupKey, error) {
+	seen := make(map[inventory.PlaybackGroupKey]struct{})
+	result := make([]inventory.PlaybackGroupKey, 0)
+	add := func(query string, args ...any) error {
+		rows, err := store.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key inventory.PlaybackGroupKey
+			if err := rows.Scan(&key.PersonID, &key.CanonicalID); err != nil {
+				return err
+			}
+			if _, exists := seen[key]; !exists {
+				seen[key] = struct{}{}
+				result = append(result, key)
+			}
+		}
+		return rows.Err()
+	}
+	propQuery, propArgs, err := store.builder.Select("DISTINCT playback_observations.person_id", "playback_observations.canonical_id").
+		From("propagation_writes").
+		Join("playback_observations ON playback_observations.id = propagation_writes.source_observation_id").
+		Where(sq.Eq{"propagation_writes.state": []string{"failed", "active"}}).ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build pending propagation groups query: %w", err)
+	}
+	if err := add(propQuery, propArgs...); err != nil {
+		return nil, fmt.Errorf("query pending propagation groups: %w", err)
+	}
+	conflictQuery, conflictArgs, err := store.builder.Select("DISTINCT person_id", "canonical_id").
+		From("playback_conflicts").
+		Where(sq.Eq{"status": "open"}).ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build open conflict groups query: %w", err)
+	}
+	if err := add(conflictQuery, conflictArgs...); err != nil {
+		return nil, fmt.Errorf("query open conflict groups: %w", err)
+	}
+	return result, nil
 }
 
 func (store *Store) RecordObservation(ctx context.Context, observation syncdomain.Observation) (bool, error) {

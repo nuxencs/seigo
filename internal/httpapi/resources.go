@@ -96,8 +96,7 @@ func (server *Server) scanInventory(writer http.ResponseWriter, request *http.Re
 
 func (server *Server) approveMatchCandidate(writer http.ResponseWriter, request *http.Request) {
 	candidateID := chi.URLParam(request, "id")
-	_, err := server.inventory.Approve(request.Context(), candidateID)
-	if err != nil {
+	if err := server.inventory.ApproveMatch(request.Context(), candidateID); err != nil {
 		if errors.Is(err, inventory.ErrCandidateNotFound) {
 			writeProblem(writer, http.StatusNotFound, "candidate_not_found", "The match candidate does not exist.")
 			return
@@ -151,7 +150,7 @@ func (server *Server) previewInitialSync(writer http.ResponseWriter, request *ht
 		writeProblem(writer, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	plan, err := server.sync.Preview(request.Context(), chi.URLParam(request, "id"), input.BaselineAccountID)
+	plan, err := server.sync.PreviewSummary(request.Context(), chi.URLParam(request, "id"), input.BaselineAccountID)
 	if err != nil {
 		switch {
 		case errors.Is(err, syncdomain.ErrPersonNotFound):
@@ -168,7 +167,7 @@ func (server *Server) previewInitialSync(writer http.ResponseWriter, request *ht
 }
 
 func (server *Server) applySyncPlan(writer http.ResponseWriter, request *http.Request) {
-	plan, err := server.sync.Apply(request.Context(), chi.URLParam(request, "id"))
+	plan, err := server.sync.ApplySummary(request.Context(), chi.URLParam(request, "id"))
 	if err != nil {
 		if errors.Is(err, syncdomain.ErrPlanNotFound) {
 			writeProblem(writer, http.StatusNotFound, "plan_not_found", "The synchronization plan does not exist.")

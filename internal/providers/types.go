@@ -27,7 +27,10 @@ const (
 	MaximumConcurrentStateWrites = 16
 )
 
-var ErrUnauthorized = errors.New("provider rejected the credential")
+var (
+	ErrUnauthorized = errors.New("provider rejected the credential")
+	ErrNotFound     = errors.New("provider item not found")
+)
 
 type Endpoint struct {
 	BaseURL string
@@ -122,6 +125,18 @@ type Playback struct {
 	LastPlayedAt time.Time      `json:"last_played_at"`
 }
 
+type PlaybackRecord struct {
+	RemoteID string   `json:"remote_id"`
+	Playback Playback `json:"playback"`
+}
+
+// WatchedHeadPage is one reverse-chronological page of watched items plus the
+// server's exact total watched count for count-verified incremental polling.
+type WatchedHeadPage struct {
+	TotalWatched int
+	Records      []PlaybackRecord
+}
+
 type StateWriteRequest struct {
 	Endpoint        Endpoint
 	AccountRemoteID string
@@ -167,6 +182,22 @@ type LibraryDiscoverer interface {
 
 type InventoryReader interface {
 	ReadInventory(context.Context, InventoryRequest) ([]InventoryItem, error)
+}
+
+// PlaybackInventoryReader provides lighter-weight library playback queries
+// without fetching full media metadata or scanning unwatched items.
+type PlaybackInventoryReader interface {
+	ReadAccountPlayback(context.Context, InventoryRequest) ([]PlaybackRecord, error)
+	ReadActivePlayback(context.Context, InventoryRequest) ([]PlaybackRecord, error)
+}
+
+// IncrementalPlaybackReader supports count-verified incremental polling by
+// reading recently watched items newest-first along with total watched count
+// and all currently in-progress items.
+type IncrementalPlaybackReader interface {
+	ReadRecentWatched(context.Context, InventoryRequest, int, int) (WatchedHeadPage, error)
+	ReadInProgress(context.Context, InventoryRequest) ([]PlaybackRecord, error)
+	SupportsAccountWidePoll() bool
 }
 
 type StateWriter interface {
@@ -228,6 +259,24 @@ func (registry *Registry) InventoryReader(kind Kind) (InventoryReader, error) {
 		return nil, fmt.Errorf("provider %q does not support inventory reads", kind)
 	}
 	return reader, nil
+}
+
+func (registry *Registry) PlaybackInventoryReader(kind Kind) (PlaybackInventoryReader, bool) {
+	adapter, err := registry.Adapter(kind)
+	if err != nil {
+		return nil, false
+	}
+	reader, ok := adapter.(PlaybackInventoryReader)
+	return reader, ok
+}
+
+func (registry *Registry) IncrementalPlaybackReader(kind Kind) (IncrementalPlaybackReader, bool) {
+	adapter, err := registry.Adapter(kind)
+	if err != nil {
+		return nil, false
+	}
+	reader, ok := adapter.(IncrementalPlaybackReader)
+	return reader, ok
 }
 
 func (registry *Registry) StateWriter(kind Kind) (StateWriter, error) {

@@ -26,6 +26,7 @@ var (
 type Repository interface {
 	SaveSyncPreview(context.Context, string, string, Plan, []Observation) error
 	SyncPlan(context.Context, string) (Plan, error)
+	SyncPlanForApply(context.Context, string) (Plan, error)
 	SyncPlanSummary(context.Context, string) (Plan, error)
 	SyncPlanMutations(context.Context, string, MutationPageRequest) (MutationPage, error)
 	SetPlanStatus(context.Context, string, PlanStatus, time.Time) error
@@ -34,6 +35,8 @@ type Repository interface {
 	SyncView(context.Context) (View, error)
 	SyncActivity(context.Context, int) (View, error)
 	LatestObservedBySource(context.Context) (map[string]Observation, error)
+	LatestObservedForSources(context.Context, []string) (map[string]Observation, error)
+	PendingPropagationGroups(context.Context) ([]inventory.PlaybackGroupKey, error)
 	RecordObservation(context.Context, Observation) (bool, error)
 	RecentOutboundMatch(context.Context, string, providers.Playback, time.Time) (bool, error)
 	LatestExplicitObservations(context.Context, string, string, int) ([]Observation, error)
@@ -79,6 +82,16 @@ func (service *Service) RunIfIdle(operation func() error) error {
 }
 
 func (service *Service) Preview(ctx context.Context, personID, baselineAccountID string) (Plan, error) {
+	return service.preview(ctx, personID, baselineAccountID, true)
+}
+
+// PreviewSummary creates and persists an initial sync preview without loading
+// complete media details for every mutation. Use PlanMutations to read pages.
+func (service *Service) PreviewSummary(ctx context.Context, personID, baselineAccountID string) (Plan, error) {
+	return service.preview(ctx, personID, baselineAccountID, false)
+}
+
+func (service *Service) preview(ctx context.Context, personID, baselineAccountID string, loadDetails bool) (Plan, error) {
 	peopleList, err := service.people.List(ctx)
 	if err != nil {
 		return Plan{}, err
@@ -161,30 +174,35 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 			})
 		}
 	}
-	// Only proposed destinations need media details for preview pages and provider writes.
-	destinationIDs := make([]string, 0, len(plan.Mutations))
-	for _, mutation := range plan.Mutations {
-		destinationIDs = append(destinationIDs, mutation.Destination.ID)
-	}
-	destinations, err := service.inventory.Lookup(ctx, inventory.LookupRequest{SourceIDs: destinationIDs})
-	if err != nil {
-		return Plan{}, fmt.Errorf("load preview destinations: %w", err)
-	}
-	byID := make(map[string]*inventory.AccountItem, len(destinations))
-	for index := range destinations {
-		byID[destinations[index].ID] = &destinations[index]
-	}
-	for index := range plan.Mutations {
-		destination := byID[plan.Mutations[index].Destination.ID]
-		if destination == nil || destination.PersonID != personID {
-			return Plan{}, errors.New("preview destination is no longer linked to this Person")
+	if loadDetails && len(plan.Mutations) > 0 {
+		// Only callers that inspect returned mutations need complete media details.
+		destinationIDs := make([]string, 0, len(plan.Mutations))
+		for _, mutation := range plan.Mutations {
+			destinationIDs = append(destinationIDs, mutation.Destination.ID)
 		}
-		plan.Mutations[index].Destination = *destination
+		destinations, err := service.inventory.Lookup(ctx, inventory.LookupRequest{SourceIDs: destinationIDs})
+		if err != nil {
+			return Plan{}, fmt.Errorf("load preview destinations: %w", err)
+		}
+		byID := make(map[string]*inventory.AccountItem, len(destinations))
+		for index := range destinations {
+			byID[destinations[index].ID] = &destinations[index]
+		}
+		for index := range plan.Mutations {
+			destination := byID[plan.Mutations[index].Destination.ID]
+			if destination == nil || destination.PersonID != personID {
+				return Plan{}, errors.New("preview destination is no longer linked to this Person")
+			}
+			plan.Mutations[index].Destination = *destination
+		}
 	}
 	if err := service.repository.SaveSyncPreview(ctx, personID, baselineAccountID, plan, observations); err != nil {
 		return Plan{}, fmt.Errorf("save sync preview: %w", err)
 	}
 	plan.MutationCount = len(plan.Mutations)
+	if !loadDetails {
+		plan.Mutations = nil
+	}
 	service.logger.Info().
 		Str("plan_id", plan.ID).
 		Str("person_id", plan.PersonID).
@@ -195,12 +213,24 @@ func (service *Service) Preview(ctx context.Context, personID, baselineAccountID
 	return plan, nil
 }
 
-func (service *Service) Apply(ctx context.Context, planID string) (result Plan, applyErr error) {
+func (service *Service) Apply(ctx context.Context, planID string) (Plan, error) {
+	return service.apply(ctx, planID, true)
+}
+
+// ApplySummary executes an initial sync plan and returns plan metadata without
+// reloading every mutation's full media metadata after completion.
+func (service *Service) ApplySummary(ctx context.Context, planID string) (Plan, error) {
+	return service.apply(ctx, planID, false)
+}
+
+func (service *Service) apply(ctx context.Context, planID string, loadResultMutations bool) (result Plan, applyErr error) {
 	service.operationMu.Lock()
 	defer service.operationMu.Unlock()
 	startedAt := time.Now()
 	started := false
 	mutationCount := 0
+	succeededCount := 0
+	failedCount := 0
 	personID := ""
 	defer func() {
 		if !started {
@@ -214,31 +244,25 @@ func (service *Service) Apply(ctx context.Context, planID string) (result Plan, 
 		} else if result.Status == PlanFailed {
 			event = service.logger.Warn()
 		}
-		succeeded := 0
-		failed := 0
-		for _, mutation := range result.Mutations {
-			switch mutation.State {
-			case MutationSucceeded:
-				succeeded++
-			case MutationFailed:
-				failed++
-			}
-		}
 		event.
 			Str("plan_id", planID).
 			Str("person_id", personID).
 			Str("status", string(result.Status)).
 			Int("mutations", mutationCount).
-			Int("succeeded", succeeded).
-			Int("failed", failed).
+			Int("succeeded", succeededCount).
+			Int("failed", failedCount).
 			Int64("duration_ms", time.Since(startedAt).Milliseconds()).
 			Msg(message)
 	}()
-	plan, err := service.repository.SyncPlan(ctx, planID)
+	plan, err := service.repository.SyncPlanForApply(ctx, planID)
 	if err != nil {
 		return Plan{}, err
 	}
 	if plan.Status == PlanApplied {
+		if loadResultMutations {
+			return service.repository.SyncPlan(ctx, plan.ID)
+		}
+		plan.Mutations = nil
 		return plan, nil
 	}
 	started = true
@@ -263,11 +287,16 @@ func (service *Service) Apply(ctx context.Context, planID string) (result Plan, 
 		}
 	})
 	failed := false
-	for _, result := range results {
-		if result.err != nil {
-			return Plan{}, result.err
+	for index, res := range results {
+		if res.err != nil {
+			return Plan{}, res.err
 		}
-		failed = failed || result.failed
+		if res.failed {
+			failed = true
+			failedCount++
+		} else if plan.Mutations[index].State == MutationSucceeded || !res.failed {
+			succeededCount++
+		}
 	}
 	finishedAt := service.now().UTC()
 	status := PlanApplied
@@ -282,7 +311,10 @@ func (service *Service) Apply(ctx context.Context, planID string) (result Plan, 
 			return Plan{}, err
 		}
 	}
-	return service.repository.SyncPlan(ctx, plan.ID)
+	if loadResultMutations {
+		return service.repository.SyncPlan(ctx, plan.ID)
+	}
+	return service.repository.SyncPlanSummary(ctx, plan.ID)
 }
 
 type mutationApplyResult struct {

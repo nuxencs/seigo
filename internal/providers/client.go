@@ -121,6 +121,9 @@ func (client providerClient) do(
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 		return ErrUnauthorized
 	}
+	if response.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%s returned HTTP %d: %w", client.kind, response.StatusCode, ErrNotFound)
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("%s returned HTTP %d", client.kind, response.StatusCode)
 	}
@@ -181,6 +184,9 @@ func (client providerClient) sendJSON(ctx context.Context, method string, endpoi
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 		return ErrUnauthorized
+	}
+	if response.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%s returned HTTP %d: %w", client.kind, response.StatusCode, ErrNotFound)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("%s returned HTTP %d", client.kind, response.StatusCode)

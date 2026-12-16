@@ -296,7 +296,9 @@ func parseDatabaseURL(databaseURL string) (Dialect, string, string, error) {
 		if strings.Contains(path, "?") {
 			separator = "&"
 		}
-		dataSource := path + separator + "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+		dataSource := path + separator +
+			"_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)" +
+			"&_pragma=synchronous(NORMAL)&_pragma=cache_size(-65536)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(268435456)"
 		return DialectSQLite, "sqlite", dataSource, nil
 	case "postgres", "postgresql":
 		return DialectPostgres, "pgx", databaseURL, nil

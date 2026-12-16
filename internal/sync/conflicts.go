@@ -67,7 +67,7 @@ func (service *Service) conflictPeerUnchanged(ctx context.Context, conflict Conf
 		if err != nil || !result.Updated {
 			return false, err
 		}
-		fresh, err := service.inventory.PlaybackView(ctx, conflict.PersonID)
+		fresh, err := service.inventory.PlaybackViewForGroups(ctx, []inventory.PlaybackGroupKey{{PersonID: conflict.PersonID, CanonicalID: conflict.CanonicalID}})
 		if err != nil {
 			return false, err
 		}
@@ -96,7 +96,8 @@ func (service *Service) ResolveConflict(ctx context.Context, conflictID, observa
 	if conflict.Status != "open" {
 		return ReconcileReport{}, ErrConflictNotFound
 	}
-	view, err := service.inventory.PlaybackView(ctx, conflict.PersonID)
+	groupKey := []inventory.PlaybackGroupKey{{PersonID: conflict.PersonID, CanonicalID: conflict.CanonicalID}}
+	view, err := service.inventory.PlaybackViewForGroups(ctx, groupKey)
 	if err != nil {
 		return ReconcileReport{}, err
 	}
@@ -124,7 +125,7 @@ func (service *Service) ResolveConflict(ctx context.Context, conflictID, observa
 	if !refreshed.Updated {
 		return ReconcileReport{}, fmt.Errorf("refresh selected account: %s", refreshed.Reason)
 	}
-	view, err = service.inventory.PlaybackView(ctx, conflict.PersonID)
+	view, err = service.inventory.PlaybackViewForGroups(ctx, groupKey)
 	if err != nil {
 		return ReconcileReport{}, err
 	}

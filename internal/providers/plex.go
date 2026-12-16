@@ -13,10 +13,25 @@ import (
 	"time"
 )
 
+const (
+	plexInventoryExcludeElements = "Genre,Director,Writer,Country,Role,Producer,Collection,Field,Similar,Chapter,Marker,Image,UltraBlurColors,Location,Ratings"
+	plexPlaybackExcludeElements  = "Media," + plexInventoryExcludeElements
+	plexExcludeFields            = "summary,tagline,thumb,art,parentThumb,grandparentThumb,grandparentArt,contentRating,audienceRating,rating,studio,originallyAvailableAt,contentRatingAge,audienceRatingImage,ratingImage"
+	plexPlaybackExcludeFields    = plexExcludeFields + ",title,grandparentTitle,parentTitle,parentKey,grandparentKey,key,guid,parentGuid,grandparentGuid,grandparentSlug,type,slug,addedAt,updatedAt,librarySectionTitle,librarySectionID,librarySectionKey,index,parentIndex,year,originalTitle,parentRatingKey,grandparentRatingKey,grandparentTheme,chapterSource,mediaCount,mediaCountOptimized"
+)
+
 type PlexAdapter struct {
 	serverClient providerClient
 	cloudClient  providerClient
 	cloudURL     string
+}
+
+type plexPlaybackItem struct {
+	RatingKey    string `json:"ratingKey"`
+	Duration     int64  `json:"duration"`
+	ViewCount    int    `json:"viewCount"`
+	ViewOffset   int64  `json:"viewOffset"`
+	LastViewedAt int64  `json:"lastViewedAt"`
 }
 
 type plexGUID struct {
@@ -155,11 +170,13 @@ func (adapter *PlexAdapter) DiscoverLibraries(ctx context.Context, endpoint Endp
 }
 
 func (adapter *PlexAdapter) ReadInventory(ctx context.Context, request InventoryRequest) ([]InventoryItem, error) {
-	read := func(mediaType int, visit func([]plexMediaItem)) error {
+	read := func(mediaType int, excludeElements string, visit func([]plexMediaItem)) error {
 		const pageSize = 1000
 		query := url.Values{}
 		query.Set("type", strconv.Itoa(mediaType))
 		query.Set("includeGuids", "1")
+		query.Set("excludeElements", excludeElements)
+		query.Set("excludeFields", plexExcludeFields)
 		path := "/library/sections/" + url.PathEscape(request.LibraryRemoteID) + "/all?" + query.Encode()
 		readCount := 0
 		for start := 0; ; start += pageSize {
@@ -189,7 +206,7 @@ func (adapter *PlexAdapter) ReadInventory(ctx context.Context, request Inventory
 	remoteType, mediaType := 1, MediaMovie
 	if request.CollectionType != "movie" {
 		remoteType, mediaType = 4, MediaEpisode
-		if err := read(2, func(shows []plexMediaItem) {
+		if err := read(2, plexPlaybackExcludeElements, func(shows []plexMediaItem) {
 			for _, show := range shows {
 				seriesIDs[show.RatingKey] = parsePlexGUIDs(show.GUIDs)
 			}
@@ -199,7 +216,7 @@ func (adapter *PlexAdapter) ReadInventory(ctx context.Context, request Inventory
 	}
 	// Convert each page before reading the next; raw metadata does not span the library.
 	pages := make([][]InventoryItem, 0)
-	if err := read(remoteType, func(values []plexMediaItem) {
+	if err := read(remoteType, plexInventoryExcludeElements, func(values []plexMediaItem) {
 		page := make([]InventoryItem, len(values))
 		for index, value := range values {
 			page[index] = plexInventoryItem(value, mediaType, seriesIDs[value.GrandparentRatingKey])
@@ -213,6 +230,176 @@ func (adapter *PlexAdapter) ReadInventory(ctx context.Context, request Inventory
 		result = []InventoryItem{}
 	}
 	return result, nil
+}
+
+func (adapter *PlexAdapter) ReadAccountPlayback(ctx context.Context, request InventoryRequest) ([]PlaybackRecord, error) {
+	remoteType := 1
+	if request.CollectionType != "movie" {
+		remoteType = 4
+	}
+	query := url.Values{}
+	query.Set("type", strconv.Itoa(remoteType))
+	query.Set("excludeElements", plexPlaybackExcludeElements)
+	query.Set("excludeFields", plexPlaybackExcludeFields)
+	records := make([]PlaybackRecord, 0)
+	if err := adapter.readPlaybackPages(ctx, request.Endpoint, request.LibraryRemoteID, query, func(values []plexPlaybackItem) {
+		for _, value := range values {
+			if value.RatingKey == "" {
+				continue
+			}
+			records = append(records, PlaybackRecord{
+				RemoteID: value.RatingKey,
+				Playback: plexPlaybackFromFields(value.ViewCount, value.ViewOffset, value.Duration, value.LastViewedAt),
+			})
+		}
+	}); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (adapter *PlexAdapter) ReadActivePlayback(ctx context.Context, request InventoryRequest) ([]PlaybackRecord, error) {
+	remoteType := 1
+	watchedKey, inProgressKey := "unwatched", "inProgress"
+	if request.CollectionType != "movie" {
+		remoteType = 4
+		watchedKey, inProgressKey = "episode.unwatched", "episode.inProgress"
+	}
+	seen := make(map[string]struct{})
+	records := make([]PlaybackRecord, 0)
+	collect := func(filterKey, filterValue string) error {
+		query := url.Values{}
+		query.Set("type", strconv.Itoa(remoteType))
+		query.Set(filterKey, filterValue)
+		query.Set("excludeElements", plexPlaybackExcludeElements)
+		query.Set("excludeFields", plexPlaybackExcludeFields)
+		return adapter.readPlaybackPages(ctx, request.Endpoint, request.LibraryRemoteID, query, func(values []plexPlaybackItem) {
+			for _, value := range values {
+				if value.RatingKey == "" {
+					continue
+				}
+				if _, exists := seen[value.RatingKey]; exists {
+					continue
+				}
+				seen[value.RatingKey] = struct{}{}
+				records = append(records, PlaybackRecord{
+					RemoteID: value.RatingKey,
+					Playback: plexPlaybackFromFields(value.ViewCount, value.ViewOffset, value.Duration, value.LastViewedAt),
+				})
+			}
+		})
+	}
+	if err := collect(watchedKey, "0"); err != nil {
+		return nil, err
+	}
+	if err := collect(inProgressKey, "1"); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (adapter *PlexAdapter) SupportsAccountWidePoll() bool {
+	return false
+}
+
+func (adapter *PlexAdapter) ReadRecentWatched(ctx context.Context, request InventoryRequest, start, limit int) (WatchedHeadPage, error) {
+	remoteType, watchedKey := 1, "unwatched"
+	if request.CollectionType != "movie" {
+		remoteType, watchedKey = 4, "episode.unwatched"
+	}
+	query := url.Values{}
+	query.Set("type", strconv.Itoa(remoteType))
+	query.Set(watchedKey, "0")
+	query.Set("sort", "lastViewedAt:desc")
+	query.Set("excludeElements", plexPlaybackExcludeElements)
+	query.Set("excludeFields", plexPlaybackExcludeFields)
+	path := "/library/sections/" + url.PathEscape(request.LibraryRemoteID) + "/all?" + query.Encode()
+	headers := make(http.Header)
+	headers.Set("X-Plex-Container-Start", strconv.Itoa(start))
+	headers.Set("X-Plex-Container-Size", strconv.Itoa(limit))
+	var response struct {
+		MediaContainer struct {
+			TotalSize int                `json:"totalSize"`
+			Metadata  []plexPlaybackItem `json:"Metadata"`
+		} `json:"MediaContainer"`
+	}
+	if err := adapter.serverClient.getJSONWithHeaders(ctx, request.Endpoint, path, headers, &response); err != nil {
+		return WatchedHeadPage{}, err
+	}
+	records := make([]PlaybackRecord, 0, len(response.MediaContainer.Metadata))
+	for _, value := range response.MediaContainer.Metadata {
+		if value.RatingKey == "" {
+			continue
+		}
+		records = append(records, PlaybackRecord{
+			RemoteID: value.RatingKey,
+			Playback: plexPlaybackFromFields(value.ViewCount, value.ViewOffset, value.Duration, value.LastViewedAt),
+		})
+	}
+	return WatchedHeadPage{
+		TotalWatched: response.MediaContainer.TotalSize,
+		Records:      records,
+	}, nil
+}
+
+func (adapter *PlexAdapter) ReadInProgress(ctx context.Context, request InventoryRequest) ([]PlaybackRecord, error) {
+	remoteType, inProgressKey := 1, "inProgress"
+	if request.CollectionType != "movie" {
+		remoteType, inProgressKey = 4, "episode.inProgress"
+	}
+	query := url.Values{}
+	query.Set("type", strconv.Itoa(remoteType))
+	query.Set(inProgressKey, "1")
+	query.Set("excludeElements", plexPlaybackExcludeElements)
+	query.Set("excludeFields", plexPlaybackExcludeFields)
+	records := make([]PlaybackRecord, 0)
+	if err := adapter.readPlaybackPages(ctx, request.Endpoint, request.LibraryRemoteID, query, func(values []plexPlaybackItem) {
+		for _, value := range values {
+			if value.RatingKey == "" {
+				continue
+			}
+			records = append(records, PlaybackRecord{
+				RemoteID: value.RatingKey,
+				Playback: plexPlaybackFromFields(value.ViewCount, value.ViewOffset, value.Duration, value.LastViewedAt),
+			})
+		}
+	}); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (adapter *PlexAdapter) readPlaybackPages(
+	ctx context.Context,
+	endpoint Endpoint,
+	libraryRemoteID string,
+	query url.Values,
+	visit func([]plexPlaybackItem),
+) error {
+	const pageSize = 2000
+	path := "/library/sections/" + url.PathEscape(libraryRemoteID) + "/all?" + query.Encode()
+	readCount := 0
+	for start := 0; ; start += pageSize {
+		var response struct {
+			MediaContainer struct {
+				TotalSize int                `json:"totalSize"`
+				Metadata  []plexPlaybackItem `json:"Metadata"`
+			} `json:"MediaContainer"`
+		}
+		headers := make(http.Header)
+		headers.Set("X-Plex-Container-Start", strconv.Itoa(start))
+		headers.Set("X-Plex-Container-Size", strconv.Itoa(pageSize))
+		if err := adapter.serverClient.getJSONWithHeaders(ctx, endpoint, path, headers, &response); err != nil {
+			return err
+		}
+		visit(response.MediaContainer.Metadata)
+		readCount += len(response.MediaContainer.Metadata)
+		if len(response.MediaContainer.Metadata) < pageSize ||
+			(response.MediaContainer.TotalSize > 0 && readCount >= response.MediaContainer.TotalSize) {
+			break
+		}
+	}
+	return nil
 }
 
 func plexInventoryItem(value plexMediaItem, mediaType MediaType, seriesIDs []ProviderID) InventoryItem {
@@ -229,17 +416,21 @@ func plexInventoryItem(value plexMediaItem, mediaType MediaType, seriesIDs []Pro
 }
 
 func plexPlayback(value plexMediaItem) Playback {
+	return plexPlaybackFromFields(value.ViewCount, value.ViewOffset, value.Duration, value.LastViewedAt)
+}
+
+func plexPlaybackFromFields(viewCount int, viewOffset, duration, lastViewedAtUnix int64) Playback {
 	status := PlaybackUnwatched
-	if value.ViewCount > 0 {
+	if viewCount > 0 {
 		status = PlaybackWatched
-	} else if value.ViewOffset > 0 {
+	} else if viewOffset > 0 {
 		status = PlaybackInProgress
 	}
 	lastPlayedAt := time.Time{}
-	if value.LastViewedAt > 0 {
-		lastPlayedAt = time.Unix(value.LastViewedAt, 0).UTC()
+	if lastViewedAtUnix > 0 {
+		lastPlayedAt = time.Unix(lastViewedAtUnix, 0).UTC()
 	}
-	return Playback{Status: status, PositionMS: value.ViewOffset, DurationMS: value.Duration, LastPlayedAt: lastPlayedAt}
+	return Playback{Status: status, PositionMS: viewOffset, DurationMS: duration, LastPlayedAt: lastPlayedAt}
 }
 
 func (adapter *PlexAdapter) WritePlaybackState(ctx context.Context, request StateWriteRequest) error {
@@ -279,17 +470,24 @@ func (adapter *PlexAdapter) WritePlaybackState(ctx context.Context, request Stat
 func (adapter *PlexAdapter) ReadPlayback(ctx context.Context, request PlaybackReadRequest) (Playback, bool, error) {
 	var response struct {
 		MediaContainer struct {
-			Metadata []plexMediaItem `json:"Metadata"`
+			Metadata []plexPlaybackItem `json:"Metadata"`
 		} `json:"MediaContainer"`
 	}
-	requestPath := "/library/metadata/" + url.PathEscape(request.RemoteItemID)
+	query := url.Values{}
+	query.Set("excludeElements", plexPlaybackExcludeElements)
+	query.Set("excludeFields", plexPlaybackExcludeFields)
+	requestPath := "/library/metadata/" + url.PathEscape(request.RemoteItemID) + "?" + query.Encode()
 	if err := adapter.serverClient.getJSON(ctx, request.Endpoint, requestPath, &response); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return Playback{}, false, nil
+		}
 		return Playback{}, false, err
 	}
 	if len(response.MediaContainer.Metadata) == 0 {
 		return Playback{}, false, nil
 	}
-	return plexPlayback(response.MediaContainer.Metadata[0]), true, nil
+	item := response.MediaContainer.Metadata[0]
+	return plexPlaybackFromFields(item.ViewCount, item.ViewOffset, item.Duration, item.LastViewedAt), true, nil
 }
 
 func (adapter *PlexAdapter) ActiveSessions(ctx context.Context, request ActiveSessionRequest) ([]ActiveSession, error) {

@@ -158,17 +158,28 @@ func (store *Store) ListConnections(ctx context.Context) ([]connections.Connecti
 }
 
 func (store *Store) DeleteConnection(ctx context.Context, connectionID string) error {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin connection delete: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	query, args, err := store.builder.Delete("connections").Where(sq.Eq{"id": connectionID}).ToSql()
 	if err != nil {
 		return fmt.Errorf("build connection delete: %w", err)
 	}
-	result, err := store.db.ExecContext(ctx, query, args...)
+	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("delete connection: %w", err)
 	}
 	affected, err := result.RowsAffected()
 	if err == nil && affected == 0 {
 		return connections.ErrNotFound
+	}
+	if err := store.rebuildAllMediaGroups(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit connection delete: %w", err)
 	}
 	return nil
 }
@@ -224,8 +235,14 @@ func (store *Store) UpdateLibraryEnabled(ctx context.Context, connectionID, libr
 		if err != nil {
 			return fmt.Errorf("build excluded library cleanup: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, deleteQuery, deleteArgs...); err != nil {
+		deleteResult, err := tx.ExecContext(ctx, deleteQuery, deleteArgs...)
+		if err != nil {
 			return fmt.Errorf("clean excluded library inventory: %w", err)
+		}
+		if deleted, deletedErr := deleteResult.RowsAffected(); deletedErr != nil || deleted > 0 {
+			if err := store.rebuildAllMediaGroups(ctx, tx); err != nil {
+				return err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

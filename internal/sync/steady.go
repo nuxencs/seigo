@@ -24,6 +24,79 @@ func (service *Service) Reconcile(ctx context.Context) (ReconcileReport, error) 
 	return service.reconcile(ctx)
 }
 
+// ReconcilePoll performs a lightweight active-playback poll and reconciles only
+// changed or pending groups, falling back to a full reconciliation when any
+// library required a full scan.
+func (service *Service) ReconcilePoll(ctx context.Context) (ReconcileReport, error) {
+	service.operationMu.Lock()
+	defer service.operationMu.Unlock()
+	poll, err := service.inventory.PollPlayback(ctx)
+	if err != nil {
+		return ReconcileReport{ScanMode: "poll"}, err
+	}
+	if poll.FullReconcile {
+		previous, err := service.repository.LatestObservedBySource(ctx)
+		if err != nil {
+			return ReconcileReport{ScanMode: "full", FallbackReason: poll.FallbackReason}, err
+		}
+		view, err := service.inventory.PlaybackView(ctx, "")
+		if err != nil {
+			return ReconcileReport{ScanMode: "full", FallbackReason: poll.FallbackReason}, err
+		}
+		view.Issues = poll.Issues
+		report, err := service.reconcileView(ctx, previous, view)
+		report.ScanMode = "full"
+		report.FallbackReason = poll.FallbackReason
+		return report, err
+	}
+	groupSet := make(map[inventory.PlaybackGroupKey]struct{}, len(poll.ChangedGroups))
+	for _, group := range poll.ChangedGroups {
+		if group.PersonID != "" && group.CanonicalID != "" {
+			groupSet[group] = struct{}{}
+		}
+	}
+	pendingGroups, err := service.repository.PendingPropagationGroups(ctx)
+	if err != nil {
+		return ReconcileReport{ScanMode: "poll"}, err
+	}
+	for _, group := range pendingGroups {
+		if group.PersonID != "" && group.CanonicalID != "" {
+			groupSet[group] = struct{}{}
+		}
+	}
+	if len(groupSet) == 0 {
+		return ReconcileReport{
+			ScanMode:     "poll",
+			CheckedItems: poll.CheckedItems,
+			Failed:       len(poll.Issues),
+			Issues:       append([]inventory.ScanIssue(nil), poll.Issues...),
+		}, nil
+	}
+	groups := make([]inventory.PlaybackGroupKey, 0, len(groupSet))
+	for group := range groupSet {
+		groups = append(groups, group)
+	}
+	view, err := service.inventory.PlaybackViewForGroups(ctx, groups)
+	if err != nil {
+		return ReconcileReport{ScanMode: "poll"}, err
+	}
+	view.Issues = poll.Issues
+	sourceIDs := make([]string, 0, len(view.Items))
+	for _, item := range view.Items {
+		sourceIDs = append(sourceIDs, item.ID)
+	}
+	previous, err := service.repository.LatestObservedForSources(ctx, sourceIDs)
+	if err != nil {
+		return ReconcileReport{ScanMode: "poll"}, err
+	}
+	report, err := service.reconcileView(ctx, previous, view)
+	report.ScanMode = "poll"
+	if poll.CheckedItems > report.CheckedItems {
+		report.CheckedItems = poll.CheckedItems
+	}
+	return report, err
+}
+
 func (service *Service) reconcile(ctx context.Context) (ReconcileReport, error) {
 	previous, err := service.repository.LatestObservedBySource(ctx)
 	if err != nil {
@@ -46,6 +119,7 @@ func (service *Service) ReconcileWebhooks(ctx context.Context, hints []PlaybackR
 	service.operationMu.Lock()
 	defer service.operationMu.Unlock()
 	logger := logging.FromContext(ctx, service.logger)
+	groupSet := make(map[inventory.PlaybackGroupKey]struct{}, len(hints))
 	for _, hint := range hints {
 		result, err := service.inventory.RefreshPlayback(ctx, inventory.PlaybackRefreshRequest{
 			ConnectionID: hint.ConnectionID, AccountRemoteID: hint.AccountRemoteID,
@@ -61,14 +135,37 @@ func (service *Service) ReconcileWebhooks(ctx context.Context, hints []PlaybackR
 			report.FallbackReason = result.Reason
 			return report, err
 		}
+		if result.PersonID != "" && result.CanonicalID != "" {
+			groupSet[inventory.PlaybackGroupKey{PersonID: result.PersonID, CanonicalID: result.CanonicalID}] = struct{}{}
+		}
 	}
-	previous, err := service.repository.LatestObservedBySource(ctx)
+	pendingGroups, err := service.repository.PendingPropagationGroups(ctx)
 	if err != nil {
-		return ReconcileReport{}, err
+		return ReconcileReport{ScanMode: "targeted"}, err
 	}
-	view, err := service.inventory.PlaybackView(ctx, "")
+	for _, group := range pendingGroups {
+		if group.PersonID != "" && group.CanonicalID != "" {
+			groupSet[group] = struct{}{}
+		}
+	}
+	if len(groupSet) == 0 {
+		return ReconcileReport{ScanMode: "targeted"}, nil
+	}
+	groups := make([]inventory.PlaybackGroupKey, 0, len(groupSet))
+	for group := range groupSet {
+		groups = append(groups, group)
+	}
+	view, err := service.inventory.PlaybackViewForGroups(ctx, groups)
 	if err != nil {
-		return ReconcileReport{}, err
+		return ReconcileReport{ScanMode: "targeted"}, err
+	}
+	sourceIDs := make([]string, 0, len(view.Items))
+	for _, item := range view.Items {
+		sourceIDs = append(sourceIDs, item.ID)
+	}
+	previous, err := service.repository.LatestObservedForSources(ctx, sourceIDs)
+	if err != nil {
+		return ReconcileReport{ScanMode: "targeted"}, err
 	}
 	report, err := service.reconcileView(ctx, previous, view)
 	report.ScanMode = "targeted"

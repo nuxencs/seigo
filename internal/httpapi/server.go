@@ -313,7 +313,7 @@ func (server *Server) overview(writer http.ResponseWriter, request *http.Request
 	case automationStatus.State == "checking" || automationStatus.State == "starting":
 		state, label, detail = automationStatus.State, "Checking servers", automationStatus.Message
 	}
-	activity, _ := server.activityFeed(request, activityQuery{Kind: "all", Limit: 8})
+	activity, _ := server.activityFeed(request, activityQuery{Kind: "all", Limit: 8, SkipCount: true})
 	writeJSON(writer, http.StatusOK, map[string]any{
 		"status": map[string]any{
 			"state":      state,

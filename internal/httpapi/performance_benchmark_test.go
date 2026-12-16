@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json/v2"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/nuxencs/seigo/internal/inventory"
 	"github.com/nuxencs/seigo/internal/people"
 	"github.com/nuxencs/seigo/internal/providers"
+	"github.com/nuxencs/seigo/internal/secrets"
 	"github.com/nuxencs/seigo/internal/storage"
 	syncdomain "github.com/nuxencs/seigo/internal/sync"
 	"github.com/rs/zerolog"
@@ -241,6 +243,181 @@ func BenchmarkDatabaseSyncQueries(b *testing.B) {
 	b.Run("explicit_history", func(b *testing.B) {
 		for b.Loop() {
 			if _, err := store.LatestExplicitObservations(b.Context(), sample.PersonID, sample.CanonicalID, 12); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
+type benchmarkPlaybackAdapter struct {
+	playback providers.Playback
+}
+
+func (benchmarkPlaybackAdapter) Inspect(context.Context, providers.Endpoint) (providers.ServerInfo, error) {
+	return providers.ServerInfo{}, nil
+}
+
+func (benchmarkPlaybackAdapter) DiscoverAccounts(context.Context, providers.Endpoint, providers.ServerInfo) ([]providers.RemoteAccount, error) {
+	return nil, nil
+}
+
+func (benchmarkPlaybackAdapter) DiscoverLibraries(context.Context, providers.Endpoint) ([]providers.Library, error) {
+	return nil, nil
+}
+
+func (adapter benchmarkPlaybackAdapter) ReadPlayback(context.Context, providers.PlaybackReadRequest) (providers.Playback, bool, error) {
+	return adapter.playback, true, nil
+}
+
+func (benchmarkPlaybackAdapter) ActiveSessions(context.Context, providers.ActiveSessionRequest) ([]providers.ActiveSession, error) {
+	return nil, nil
+}
+
+func (benchmarkPlaybackAdapter) WritePlaybackState(context.Context, providers.StateWriteRequest) error {
+	return nil
+}
+
+func BenchmarkDatabaseWorkflows(b *testing.B) {
+	b.Run("approve_candidate", func(b *testing.B) {
+		for b.Loop() {
+			b.StopTimer()
+			store := benchmarkDatabase(b)
+			page, err := store.InventoryPage(b.Context(), inventory.PageRequest{View: inventory.PageViewReview, Limit: 1, SkipSummary: true})
+			if err != nil {
+				b.Fatal(err)
+			}
+			if len(page.Candidates) == 0 {
+				b.Skip("snapshot has no review candidates")
+			}
+			inventoryService := inventory.NewService(store, nil, nil, nil, zerolog.Nop())
+			// Clear startup matchDirty without timing it so this measures steady-state approval.
+			if err := inventoryService.RebuildMatches(b.Context()); err != nil {
+				b.Fatal(err)
+			}
+			server := &Server{inventory: inventoryService, logger: zerolog.Nop()}
+			router := chi.NewRouter()
+			router.Post("/match-candidates/{id}/approve", server.approveMatchCandidate)
+			request := httptest.NewRequest(http.MethodPost, "/match-candidates/"+page.Candidates[0].ID+"/approve", nil).WithContext(b.Context())
+			writer := httptest.NewRecorder()
+			b.StartTimer()
+			router.ServeHTTP(writer, request)
+			if writer.Code != http.StatusNoContent {
+				b.Fatalf("approve returned %d: %s", writer.Code, writer.Body.String())
+			}
+		}
+	})
+
+	b.Run("targeted_webhook", func(b *testing.B) {
+		store := benchmarkDatabase(b)
+		ctx := b.Context()
+		peopleList, err := store.ListPeople(ctx)
+		if err != nil || len(peopleList) == 0 {
+			b.Skip("snapshot has no people")
+		}
+		person := peopleList[0]
+		if err := store.MarkPersonInitialized(ctx, person.ID, time.Now().UTC()); err != nil {
+			b.Fatal(err)
+		}
+		items, err := store.PlaybackInventory(ctx, person.ID)
+		if err != nil || len(items.Items) == 0 {
+			b.Skip("snapshot has no playback items")
+		}
+		var target inventory.PlaybackItem
+		for _, item := range items.Items {
+			if item.CanonicalID != "" && (item.MatchStatus == inventory.MatchAutomatic || item.MatchStatus == inventory.MatchManual) {
+				target = item
+				break
+			}
+		}
+		if target.ID == "" {
+			b.Skip("snapshot has no matched playback items")
+		}
+		// Replace encrypted credentials in the private copy with a temporary key so no live key/network is touched.
+		secretManager, err := secrets.LoadOrCreate(filepath.Join(b.TempDir(), "secret.key"))
+		if err != nil {
+			b.Fatal(err)
+		}
+		conns, err := store.ListConnections(ctx)
+		if err != nil {
+			b.Fatal(err)
+		}
+		for _, conn := range conns {
+			sealed, err := secretManager.Seal("benchmark-token", "connection:"+conn.ID)
+			if err != nil {
+				b.Fatal(err)
+			}
+			conn.EncryptedToken = sealed
+			for idx := range conn.Accounts {
+				conn.Accounts[idx].CredentialState = providers.CredentialConnection
+				conn.Accounts[idx].EncryptedToken = nil
+			}
+			if err := store.SaveConnectionSnapshot(ctx, conn); err != nil {
+				b.Fatal(err)
+			}
+		}
+		account, err := store.RemoteAccount(ctx, target.RemoteAccountID)
+		if err != nil {
+			b.Fatal(err)
+		}
+		adapter := benchmarkPlaybackAdapter{playback: target.Playback}
+		registry := providers.NewTestRegistry(map[providers.Kind]providers.Adapter{
+			providers.Plex:     adapter,
+			providers.Jellyfin: adapter,
+			providers.Emby:     adapter,
+		})
+		connectionService := connections.NewService(store, registry, secretManager)
+		peopleService := people.NewService(store)
+		inventoryService := inventory.NewService(store, connectionService, peopleService, registry, zerolog.Nop())
+		syncService := syncdomain.NewService(store, inventoryService, connectionService, peopleService, registry, zerolog.Nop())
+		hint := syncdomain.PlaybackRefreshHint{
+			ConnectionID:    target.ConnectionID,
+			AccountRemoteID: account.RemoteID,
+			RemoteItemID:    target.RemoteID,
+		}
+		// Warm up once so steady-state observations are recorded before timing.
+		if report, err := syncService.ReconcileWebhook(ctx, hint); err != nil || report.ScanMode != "targeted" {
+			b.Fatalf("warmup ReconcileWebhook() = %+v, %v", report, err)
+		}
+		b.ResetTimer()
+		for b.Loop() {
+			report, err := syncService.ReconcileWebhook(ctx, hint)
+			if err != nil || report.ScanMode != "targeted" {
+				b.Fatalf("ReconcileWebhook() = %+v, %v", report, err)
+			}
+		}
+	})
+
+	b.Run("persist_unchanged_snapshot", func(b *testing.B) {
+		store := benchmarkDatabase(b)
+		ctx := b.Context()
+		items, err := store.ListAccountItems(ctx)
+		if err != nil || len(items) == 0 {
+			b.Skip("snapshot has no account items")
+		}
+		type scope struct{ account, library string }
+		byScope := make(map[scope][]inventory.AccountItem)
+		var targetLibrary string
+		for _, item := range items {
+			if targetLibrary == "" {
+				targetLibrary = item.LibraryID
+			}
+			if item.LibraryID == targetLibrary {
+				key := scope{item.RemoteAccountID, item.LibraryID}
+				byScope[key] = append(byScope[key], item)
+			}
+		}
+		snapshots := make([]inventory.AccountSnapshot, 0, len(byScope))
+		for key, scopedItems := range byScope {
+			snapshots = append(snapshots, inventory.AccountSnapshot{AccountID: key.account, LibraryID: key.library, Items: scopedItems})
+		}
+		for b.Loop() {
+			now := time.Now().UTC()
+			for idx := range snapshots {
+				for itemIdx := range snapshots[idx].Items {
+					snapshots[idx].Items[itemIdx].ScannedAt = now
+				}
+			}
+			if err := store.ReplaceInventorySnapshots(ctx, snapshots); err != nil {
 				b.Fatal(err)
 			}
 		}

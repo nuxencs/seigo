@@ -59,6 +59,44 @@ func (store *Store) SaveMatchDismissal(ctx context.Context, pair inventory.Manua
 	return nil
 }
 
+// SaveMatchApproval atomically records a manual match, clears any dismissal for
+// the pair, and saves the connected component's match results.
+func (store *Store) SaveMatchApproval(ctx context.Context, pair inventory.ManualLink, at time.Time, result inventory.MatchResult) error {
+	dismissSQL, dismissArgs, err := store.matchDismissalQuery(pair.LeftID, pair.RightID, false, at)
+	if err != nil {
+		return err
+	}
+	left, right := pair.LeftID, pair.RightID
+	if left > right {
+		left, right = right, left
+	}
+	manualSQL, manualArgs, err := store.builder.Insert("manual_matches").
+		Columns("left_server_item_id", "right_server_item_id", "created_at_unix").
+		Values(left, right, at.Unix()).
+		Suffix("ON CONFLICT (left_server_item_id, right_server_item_id) DO NOTHING").ToSql()
+	if err != nil {
+		return fmt.Errorf("build manual match insert: %w", err)
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, dismissSQL, dismissArgs...); err != nil {
+		return fmt.Errorf("clear match dismissal: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, manualSQL, manualArgs...); err != nil {
+		return fmt.Errorf("save manual match: %w", err)
+	}
+	if err := store.replaceMatchResults(ctx, tx, result, false); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit match approval: %w", err)
+	}
+	return nil
+}
+
 func (store *Store) matchDismissalQuery(left, right string, dismissed bool, at time.Time) (string, []any, error) {
 	if left > right {
 		left, right = right, left

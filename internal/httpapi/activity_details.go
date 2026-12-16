@@ -50,8 +50,11 @@ func runActivity(run automation.Run) activityItem {
 	}
 	if context.ScanMode != "" {
 		scope := "Full playback scan"
-		if context.ScanMode == "targeted" {
+		switch context.ScanMode {
+		case "targeted":
 			scope = activityCount(context.TargetedItems, "webhook item") + " refreshed; stored playback compared"
+		case "poll":
+			scope = "Active playback poll"
 		}
 		facts = append(facts, activityFact{"Scope", scope}, activityFact{"Compared", activityCount(context.CheckedItems, "account item")})
 	}
@@ -136,6 +139,12 @@ func fallbackLabel(reason string) string {
 		return "The webhook payload could not be read"
 	case "non_playback_event":
 		return "The server event was not a playback update"
+	case "initial_library_scan":
+		return "A library had not been scanned yet"
+	case "new_media":
+		return "Active playback referenced new media not yet in the library index"
+	case "missing_media":
+		return "Previously watched media was removed from the server"
 	default:
 		return strings.ReplaceAll(reason, "_", " ")
 	}

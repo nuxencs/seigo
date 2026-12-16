@@ -225,11 +225,57 @@ type PlaybackRefreshRequest struct {
 	RemoteItemID    string
 }
 
+// PlaybackGroupKey identifies one Person's matched media group.
+type PlaybackGroupKey struct {
+	PersonID    string
+	CanonicalID string
+}
+
+// StoredActivePlayback holds the stored playback state and identity coordinates
+// for one account item during lightweight polling.
+type StoredActivePlayback struct {
+	AccountItemID string
+	ServerItemID  string
+	LibraryID     string
+	PersonID      string
+	CanonicalID   string
+	RemoteID      string
+	DurationMS    int64
+	Playback      providers.Playback
+}
+
+// ConnectionPollState summarizes previously scanned playback state for all
+// libraries of one connection in a single indexed pass.
+type ConnectionPollState struct {
+	LibraryLastScanned map[string]time.Time
+	// ActiveByLibAccount maps libraryID -> accountID -> remoteID -> StoredActivePlayback
+	// for all stored items whose playback_status != 'unwatched'.
+	ActiveByLibAccount map[string]map[string]map[string]StoredActivePlayback
+}
+
+// PlaybackUpdate represents a playback state change detected during polling.
+type PlaybackUpdate struct {
+	AccountItemID string
+	Playback      providers.Playback
+}
+
+// PollResult summarizes one lightweight playback poll across all servers.
+type PollResult struct {
+	FullReconcile  bool
+	FallbackReason string
+	ChangedGroups  []PlaybackGroupKey
+	Issues         []ScanIssue
+	CheckedItems   int
+}
+
 // PlaybackRefreshResult explains whether one account item could be refreshed.
 type PlaybackRefreshResult struct {
-	Updated      bool
-	Reason       string
-	ProviderKind providers.Kind
+	Updated       bool
+	Reason        string
+	ProviderKind  providers.Kind
+	AccountItemID string
+	PersonID      string
+	CanonicalID   string
 }
 
 func (request PageRequest) Normalize() PageRequest {

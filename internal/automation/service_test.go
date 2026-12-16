@@ -300,3 +300,41 @@ func TestProblemNotificationUsesConfiguredThreshold(t *testing.T) {
 		t.Fatal("problem notification was not delivered")
 	}
 }
+
+type pollTrackingReconciler struct {
+	fullCalls int
+	pollCalls int
+}
+
+func (reconciler *pollTrackingReconciler) Reconcile(context.Context) (syncdomain.ReconcileReport, error) {
+	reconciler.fullCalls++
+	return syncdomain.ReconcileReport{ScanMode: "full"}, nil
+}
+
+func (reconciler *pollTrackingReconciler) ReconcilePoll(context.Context) (syncdomain.ReconcileReport, error) {
+	reconciler.pollCalls++
+	return syncdomain.ReconcileReport{ScanMode: "poll"}, nil
+}
+
+func TestTriggerPollUsesPollReconcilerAndUpgradesWhenMergedWithReconcile(t *testing.T) {
+	repository := newTestRepository()
+	reconciler := &pollTrackingReconciler{}
+	service := NewService(repository, reconciler, nil, nil, zerolog.Nop())
+
+	pollRun, err := service.Run(context.Background(), TriggerPoll)
+	if err != nil || pollRun.Context.ScanMode != "poll" || reconciler.pollCalls != 1 || reconciler.fullCalls != 0 {
+		t.Fatalf("Run(TriggerPoll) = %+v, err=%v, calls=(poll:%d full:%d)", pollRun, err, reconciler.pollCalls, reconciler.fullCalls)
+	}
+
+	reconcileRun, err := service.Run(context.Background(), TriggerReconcile)
+	if err != nil || reconcileRun.Context.ScanMode != "full" || reconciler.fullCalls != 1 {
+		t.Fatalf("Run(TriggerReconcile) = %+v, err=%v, calls=(poll:%d full:%d)", reconcileRun, err, reconciler.pollCalls, reconciler.fullCalls)
+	}
+
+	// Merging a full reconcile into a pending poll must upgrade to TriggerReconcile.
+	pending := &reconcileRequest{trigger: TriggerPoll}
+	mergeRequests(pending, reconcileRequest{trigger: TriggerReconcile})
+	if pending.trigger != TriggerReconcile {
+		t.Fatalf("merged trigger = %q, want %q", pending.trigger, TriggerReconcile)
+	}
+}

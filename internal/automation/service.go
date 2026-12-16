@@ -48,6 +48,10 @@ type webhookReconciler interface {
 	ReconcileWebhooks(context.Context, []syncdomain.PlaybackRefreshHint) (syncdomain.ReconcileReport, error)
 }
 
+type pollReconciler interface {
+	ReconcilePoll(context.Context) (syncdomain.ReconcileReport, error)
+}
+
 type webhookEligibility interface {
 	WebhookEligible(context.Context, syncdomain.PlaybackRefreshHint) (bool, error)
 }
@@ -664,6 +668,12 @@ func (service *Service) reconcileWithRetry(ctx context.Context, request reconcil
 		if len(request.hints) > 0 {
 			if targeted, ok := service.reconciler.(webhookReconciler); ok {
 				report, err = targeted.ReconcileWebhooks(ctx, request.hints)
+			} else {
+				report, err = service.reconciler.Reconcile(ctx)
+			}
+		} else if request.trigger == TriggerPoll {
+			if poller, ok := service.reconciler.(pollReconciler); ok {
+				report, err = poller.ReconcilePoll(ctx)
 			} else {
 				report, err = service.reconciler.Reconcile(ctx)
 			}

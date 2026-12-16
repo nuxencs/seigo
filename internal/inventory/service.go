@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ var (
 
 type Repository interface {
 	ReplaceInventorySnapshots(context.Context, []AccountSnapshot) error
+	ReplaceInventorySnapshotsChecked(context.Context, []AccountSnapshot) (bool, error)
 	ListAccountItems(context.Context) ([]AccountItem, error)
 	ListServerItems(context.Context) ([]ServerItem, error)
 	ListManualMatches(context.Context) ([]ManualLink, error)
@@ -31,16 +33,23 @@ type Repository interface {
 	SetMatchDismissed(context.Context, string, string, bool, time.Time) error
 	MatchComponent(context.Context, string, string) (MatchComponent, error)
 	SaveMatchDismissal(context.Context, ManualLink, bool, time.Time, MatchResult) error
+	SaveMatchApproval(context.Context, ManualLink, time.Time, MatchResult) error
 	ReplaceMatchResults(context.Context, MatchResult) error
 	CreateManualMatch(context.Context, string, string, time.Time) error
 	InventoryView(context.Context) (View, error)
 	PlaybackInventory(context.Context, string) (PlaybackView, error)
+	PlaybackInventoryForGroups(context.Context, []PlaybackGroupKey) (PlaybackView, error)
 	InventoryPage(context.Context, PageRequest) (Page, error)
 	MatchCandidate(context.Context, string) (Candidate, bool, error)
 	ListMatchConflicts(context.Context, int) ([]Candidate, error)
 	LookupAccountItems(context.Context, LookupRequest) ([]AccountItem, error)
 	InventorySummary(context.Context, providers.MediaType) (Summary, error)
 	UpdateAccountPlayback(context.Context, string, string, string, providers.Playback) (bool, error)
+	PlaybackRefreshTarget(context.Context, string, string, string) (string, string, string, error)
+	ConnectionPollState(context.Context, string, []string) (ConnectionPollState, error)
+	CanonicalIDsForServerItems(context.Context, []string) (map[string]string, error)
+	LookupAccountItemsByRemoteIDs(context.Context, string, string, string, []string) (map[string]StoredActivePlayback, error)
+	ApplyPlaybackPollUpdates(context.Context, string, time.Time, []PlaybackUpdate) error
 }
 
 type Service struct {
@@ -77,6 +86,16 @@ func (service *Service) ScanPlayback(ctx context.Context) (PlaybackView, error) 
 	}
 	_, view, err := service.scanAcquired(ctx, scanOutputPlayback)
 	return view, err
+}
+
+// PollPlayback checks providers for active playback changes without re-reading
+// full library metadata or unwatched catalog items, falling back per library
+// when new, missing, or unscanned media is encountered.
+func (service *Service) PollPlayback(ctx context.Context) (PollResult, error) {
+	if !service.beginScan() {
+		return PollResult{}, ErrScanInProgress
+	}
+	return service.pollAcquired(ctx)
 }
 
 func (service *Service) StartScan(ctx context.Context) (ScanStatus, error) {
@@ -237,6 +256,13 @@ func (service *Service) RefreshPlayback(ctx context.Context, request PlaybackRef
 	result.Reason = "item_not_in_inventory"
 	if result.Updated {
 		result.Reason = "updated"
+		accountItemID, personID, canonicalID, targetErr := service.repository.PlaybackRefreshTarget(ctx, account.ID, connection.ID, request.RemoteItemID)
+		if targetErr != nil {
+			return result, targetErr
+		}
+		result.AccountItemID = accountItemID
+		result.PersonID = personID
+		result.CanonicalID = canonicalID
 	}
 	return result, err
 }
@@ -367,18 +393,20 @@ func (service *Service) scanAcquired(ctx context.Context, output scanOutput) (vi
 		})
 	}
 	scans.Wait()
+	serverChanged := false
 	for _, result := range results {
 		issues = append(issues, result.issues...)
 		providerDuration += result.providerDuration
 		persistenceDuration += result.persistenceDuration
 		providerItemCount += result.providerItems
 		snapshotCount += result.snapshots
+		serverChanged = serverChanged || result.serverChanged
 	}
 	if err := context.Cause(ctx); err != nil {
 		return View{}, PlaybackView{}, err
 	}
 	matchStartedAt := time.Now()
-	if err := service.rebuildMatches(ctx); err != nil {
+	if err := service.rebuildMatchesIfNeeded(ctx, serverChanged); err != nil {
 		return View{}, PlaybackView{}, err
 	}
 	matchDuration = time.Since(matchStartedAt)
@@ -416,31 +444,53 @@ func (service *Service) PlaybackView(ctx context.Context, personID string) (Play
 	return service.repository.PlaybackInventory(ctx, personID)
 }
 
+// PlaybackViewForGroups returns playback state for only the requested Person media groups.
+func (service *Service) PlaybackViewForGroups(ctx context.Context, groups []PlaybackGroupKey) (PlaybackView, error) {
+	return service.repository.PlaybackInventoryForGroups(ctx, groups)
+}
+
 func (service *Service) Summary(ctx context.Context) (Summary, error) {
 	return service.repository.InventorySummary(ctx, "")
 }
 
 func (service *Service) Approve(ctx context.Context, candidateID string) (View, error) {
-	service.matchMu.Lock()
-	defer service.matchMu.Unlock()
-	selected, found, err := service.repository.MatchCandidate(ctx, candidateID)
-	if err != nil {
-		return View{}, err
-	}
-	if !found {
-		return View{}, ErrCandidateNotFound
-	}
-	left, right := orderedPair(selected.LeftID, selected.RightID)
-	if err := service.repository.SetMatchDismissed(ctx, left, right, false, service.now().UTC()); err != nil {
-		return View{}, err
-	}
-	if err := service.repository.CreateManualMatch(ctx, left, right, service.now().UTC()); err != nil {
-		return View{}, fmt.Errorf("approve match: %w", err)
-	}
-	if err := service.rebuildMatchesLocked(ctx); err != nil {
+	if err := service.ApproveMatch(ctx, candidateID); err != nil {
 		return View{}, err
 	}
 	return service.repository.InventoryView(ctx)
+}
+
+// ApproveMatch approves a review candidate by updating only its connected match component.
+func (service *Service) ApproveMatch(ctx context.Context, candidateID string) error {
+	service.matchMu.Lock()
+	defer service.matchMu.Unlock()
+	if service.matchDirty {
+		if err := service.rebuildMatchesLocked(ctx); err != nil {
+			return err
+		}
+	}
+	selected, found, err := service.repository.MatchCandidate(ctx, candidateID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrCandidateNotFound
+	}
+	left, right := orderedPair(selected.LeftID, selected.RightID)
+	component, err := service.repository.MatchComponent(ctx, left, right)
+	if err != nil {
+		return err
+	}
+	pair := ManualLink{LeftID: left, RightID: right}
+	component.Dismissed = slices.DeleteFunc(component.Dismissed, func(link ManualLink) bool { return link == pair })
+	if !slices.Contains(component.Manual, pair) {
+		component.Manual = append(component.Manual, pair)
+		slices.SortFunc(component.Manual, func(a, b ManualLink) int {
+			return cmp.Or(cmp.Compare(a.LeftID, b.LeftID), cmp.Compare(a.RightID, b.RightID))
+		})
+	}
+	result := MatchWithDismissals(component.Items, component.Manual, component.Dismissed, true)
+	return service.repository.SaveMatchApproval(ctx, pair, service.now().UTC(), result)
 }
 
 func (service *Service) SetDismissed(ctx context.Context, candidateID string, dismissed bool) error {
@@ -473,6 +523,15 @@ func (service *Service) SetDismissed(ctx context.Context, candidateID string, di
 	return service.repository.SaveMatchDismissal(ctx, pair, dismissed, service.now().UTC(), result)
 }
 
+func (service *Service) rebuildMatchesIfNeeded(ctx context.Context, force bool) error {
+	service.matchMu.Lock()
+	defer service.matchMu.Unlock()
+	if !force && !service.matchDirty {
+		return nil
+	}
+	return service.rebuildMatchesLocked(ctx)
+}
+
 func (service *Service) rebuildMatches(ctx context.Context) error {
 	service.matchMu.Lock()
 	defer service.matchMu.Unlock()
@@ -503,14 +562,17 @@ func (service *Service) rebuildMatchesLocked(ctx context.Context) error {
 	return nil
 }
 
-func (service *Service) saveInventorySnapshots(ctx context.Context, snapshots []AccountSnapshot) error {
+func (service *Service) saveInventorySnapshots(ctx context.Context, snapshots []AccountSnapshot) (bool, error) {
 	service.matchMu.Lock()
 	defer service.matchMu.Unlock()
-	if err := service.repository.ReplaceInventorySnapshots(ctx, snapshots); err != nil {
-		return err
+	serverChanged, err := service.repository.ReplaceInventorySnapshotsChecked(ctx, snapshots)
+	if err != nil {
+		return false, err
 	}
-	service.matchDirty = true
-	return nil
+	if serverChanged {
+		service.matchDirty = true
+	}
+	return serverChanged, nil
 }
 
 // RebuildMatches reapplies automatic and manual identity decisions to the
