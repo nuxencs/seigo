@@ -34,15 +34,14 @@
   .app-shell { @apply grid min-h-screen grid-cols-[216px_minmax(0,1fr)] transition-[grid-template-columns] ease-out-seigo; --sidebar-duration: 300ms; transition-duration: var(--sidebar-duration); }
   .sidebar { @apply sticky top-0 flex h-dvh min-w-0 flex-col overflow-x-clip bg-sidebar text-sidebar-text; }
   .sidebar__brand, .topbar { @apply border-b border-line; height: var(--shell-header-height); }
-  .sidebar__brand { @apply flex shrink-0 flex-col justify-center overflow-hidden px-6 whitespace-nowrap text-white no-underline; }
-  .sidebar__brand span { @apply text-[1.35rem] font-[720] tracking-[-0.025em]; }
-  .sidebar__brand small { @apply text-[0.66rem] tracking-[0.035em] text-[#9eacb4] uppercase; }
+  .sidebar__brand { @apply flex shrink-0 items-center overflow-hidden pr-4 pl-5 whitespace-nowrap text-white no-underline; }
+  .sidebar__brand-logo { @apply block h-[34px] w-[93px] shrink-0; }
   .sidebar nav { @apply grid min-h-0 overflow-x-hidden overflow-y-auto py-[0.65rem]; }
   .sidebar-link { @apply relative flex min-h-[42px] min-w-0 items-center overflow-hidden text-[0.84rem] whitespace-nowrap text-sidebar-text no-underline transition-colors duration-150 ease-out-seigo; }
   /* Keep icons fixed while the sidebar clips and fades its labels. */
   .sidebar-link__icon { @apply grid h-[42px] w-[60px] shrink-0 place-items-center; }
   .sidebar-link__label { @apply shrink-0; }
-  .sidebar-link__label, .sidebar__brand-rest, .sidebar__brand small, .sidebar__username { transition: opacity var(--sidebar-duration) var(--ease-out-seigo); }
+  .sidebar-link__label, .sidebar__brand-rest, .sidebar__username { transition: opacity var(--sidebar-duration) var(--ease-out-seigo); }
   .sidebar-link svg { @apply size-[17px] shrink-0 text-[#9cabb4]; }
   .sidebar-link:hover { @apply bg-[#30414b] text-white; }
   .sidebar-link--active { @apply bg-sidebar-dark text-white; }
@@ -383,13 +382,15 @@
   .boot-state { @apply mx-auto grid min-h-screen w-[min(420px,calc(100%-2rem))] content-center gap-3; }
   .boot-state h1, .boot-state p { @apply m-0; }
   .boot-state .button { @apply justify-self-start; }
-  .brand-mark { @apply grid size-[38px] place-items-center rounded-control bg-sidebar text-xl font-bold text-white; }
+  .brand-mark { @apply grid size-[38px] place-items-center rounded-control bg-sidebar text-white; }
+  .brand-mark svg { @apply block h-[22px] w-auto; }
   .loading-line { @apply block h-[3px] w-[120px] overflow-hidden bg-line; }
   .loading-line::after { @apply block h-full w-[45%] bg-action content-['']; animation: loading 1s ease-in-out infinite; }
 
   .auth-layout { @apply grid min-h-screen grid-cols-[minmax(320px,0.8fr)_minmax(400px,1.2fr)] bg-surface; }
   .auth-summary { @apply flex min-h-screen flex-col justify-between bg-sidebar p-[clamp(2rem,5vw,4.5rem)] text-white; }
-  .auth-wordmark { @apply text-[1.6rem] font-[720] tracking-[-0.025em]; }
+  .auth-wordmark { @apply flex items-center; }
+  .auth-wordmark__logo { @apply block h-[34px] w-[93px] shrink-0; }
   .auth-summary h1 { @apply max-w-[14ch] text-[clamp(2rem,4vw,3.5rem)] text-white; }
   .auth-summary p { @apply text-[#b9c6cd]; }
   .auth-panel { @apply flex min-h-screen flex-col justify-center p-8; }

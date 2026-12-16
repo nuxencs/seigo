@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { BrandLogo } from "./BrandLogo";
 
 type AuthLayoutProps = {
   title: string;
@@ -10,7 +11,10 @@ export function AuthLayout({ title, description, children }: AuthLayoutProps) {
   return (
     <main className="auth-layout">
       <section className="auth-summary" aria-labelledby="product-name">
-        <div className="auth-wordmark" id="product-name">seigo</div>
+        <div className="auth-wordmark" id="product-name">
+          <span className="sr-only">seigo</span>
+          <BrandLogo className="auth-wordmark__logo" />
+        </div>
         <div>
           <h1>Keep watch state in sync.</h1>
           <p>One small service for Plex, Jellyfin, and Emby.</p>

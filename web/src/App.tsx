@@ -1,3 +1,4 @@
+import { BrandMark } from "./components/BrandLogo";
 import { Button } from "./components/Button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet } from "@tanstack/react-router";
@@ -39,7 +40,7 @@ function AuthenticatedApp() {
   if (bootstrap.isPending) {
     return (
       <main className="boot-state" aria-live="polite">
-        <div className="brand-mark">s</div>
+        <div className="brand-mark"><BrandMark /></div>
         <p>Starting seigo...</p>
         <span className="loading-line" />
       </main>
@@ -76,7 +77,7 @@ function AuthenticatedApp() {
 function BootState() {
   return (
     <main className="boot-state" aria-live="polite">
-      <div className="brand-mark">s</div>
+      <div className="brand-mark"><BrandMark /></div>
       <p>Starting seigo...</p>
       <span className="loading-line" />
     </main>

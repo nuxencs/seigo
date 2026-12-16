@@ -1,3 +1,4 @@
+import { BrandLogo } from "./BrandLogo";
 import { IconButton } from "./Button";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
@@ -84,8 +85,7 @@ export function AppShell() {
     <div className={`app-shell${collapsed ? " app-shell--collapsed" : ""}`}>
       <aside className="sidebar">
         <Link className="sidebar__brand" to="/" aria-label="seigo overview">
-          <span aria-hidden="true">s<span className="sidebar__brand-rest">eigo</span></span>
-          <small>watch state sync</small>
+          <BrandLogo className="sidebar__brand-logo" restClassName="sidebar__brand-rest" />
         </Link>
         <nav aria-label="Main navigation" id="sidebar-navigation">
           {navigation.map(({ label, icon: Icon, to }) => {
