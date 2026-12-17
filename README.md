@@ -39,17 +39,15 @@
 
 ## Quick start
 
-Prebuilt images and binaries are not published yet. From a source checkout, build
-and run the Docker image:
+Run the Docker image with a persistent data volume:
 
 ```sh
-docker build -t seigo:local .
 docker run -d \
   --name seigo \
   --restart unless-stopped \
   -p 7346:7346 \
   -v seigo-data:/data \
-  seigo:local
+  ghcr.io/nuxencs/seigo:latest
 ```
 
 Open [http://localhost:7346](http://localhost:7346). Create your administrator
@@ -58,8 +56,8 @@ Follow [First setup](docs/first-setup.md) to review matching and apply the initi
 sync. Automatic sync starts for a person after the initial sync succeeds.
 
 The `seigo-data` volume keeps your database and credential key between container
-updates. Back up both together. For release images, Docker Compose, or a standalone
-binary, see [Installation](docs/installation.md).
+updates. Back up both together. For Docker Compose, a standalone binary, or
+building from source, see [Installation](docs/installation.md).
 
 ## How syncing works
 

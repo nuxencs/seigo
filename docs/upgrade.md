@@ -11,7 +11,7 @@
 
 The first start after an inventory schema change can use CPU for several seconds on a large database. The startup log reports `preparing database`, followed by `database ready` with the elapsed time. Each migration is transactional, so an interrupted migration rolls back and runs again on the next start.
 
-Do not run two `seigo` versions against the same SQLite file. For PostgreSQL, use one active application instance in V1.
+Do not run two `seigo` versions against the same SQLite file. For PostgreSQL, use one active application instance per database.
 
 ## Rollback
 

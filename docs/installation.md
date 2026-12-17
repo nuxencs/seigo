@@ -4,23 +4,13 @@ seigo runs as one application with its web interface included. It does not need
 access to your media files. It connects to Plex, Jellyfin, and Emby through their
 APIs.
 
-Prebuilt images and binaries are not published yet. Use a source checkout with
-the [local Docker build](#build-the-docker-image) or [source build](#build-from-source)
-until the first release is available.
-
 ## Docker
 
-### Build the Docker image
+Tagged releases publish `ghcr.io/nuxencs/seigo` for Linux AMD64 and ARM64. Use
+`latest` for the newest stable release, or pin a specific version without the
+leading `v`, such as `ghcr.io/nuxencs/seigo:0.1.0`.
 
-Install Docker and open a terminal in the seigo source directory. Build the image:
-
-```sh
-docker build -t seigo:local \
-  --build-arg VERSION="$(git describe --tags --always --dirty)" \
-  --build-arg COMMIT="$(git rev-parse HEAD)" .
-```
-
-Run it with a persistent named volume:
+Run the image with a persistent named volume:
 
 ```sh
 docker run -d \
@@ -28,28 +18,20 @@ docker run -d \
   --restart unless-stopped \
   -p 7346:7346 \
   -v seigo-data:/data \
-  seigo:local
+  ghcr.io/nuxencs/seigo:latest
 ```
 
 Open [http://localhost:7346](http://localhost:7346), or use your Docker host's address
 from another computer. Continue with [First setup](first-setup.md).
 
-### Release images
-
-Tagged releases publish `ghcr.io/nuxencs/seigo` for Linux AMD64 and ARM64. Once a
-release is available, use `ghcr.io/nuxencs/seigo:latest` in place of `seigo:local`.
-For a fixed version, use its number without the leading `v`, such as
-`ghcr.io/nuxencs/seigo:0.1.0` when that version is published.
-
 ### Docker Compose
 
-From the source checkout, create `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 services:
   seigo:
-    build: .
-    image: seigo:local
+    image: ghcr.io/nuxencs/seigo:latest
     container_name: seigo
     restart: unless-stopped
     ports:
@@ -61,8 +43,7 @@ volumes:
   seigo-data:
 ```
 
-Start it with `docker compose up -d --build`. For a published image, remove
-`build: .` and change `image` to the release image you want to use.
+Start it with `docker compose up -d`.
 
 The container runs as an unprivileged user. The named volume receives the correct
 ownership on first use. If you use a host directory instead, it must be writable
@@ -71,9 +52,21 @@ by UID and GID `65532`.
 The data volume stores `/data/seigo.db` and `/data/seigo.key`. Keep both when you
 replace the container. See [Backup and restore](backup-restore.md).
 
+### Build the Docker image
+
+To build from a source checkout instead of pulling a release image:
+
+```sh
+docker build -t seigo:local \
+  --build-arg VERSION="$(git describe --tags --always --dirty)" \
+  --build-arg COMMIT="$(git rev-parse HEAD)" .
+```
+
+Then run `seigo:local` in place of `ghcr.io/nuxencs/seigo:latest`.
+
 ## Release binary
 
-Once releases are available, download the archive for your system from
+Download the archive for your system from
 [GitHub Releases](https://github.com/nuxencs/seigo/releases).
 
 | System | Architectures | Archive |

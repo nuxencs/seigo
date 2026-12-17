@@ -56,7 +56,7 @@ Open Settings. Keep the default 30-minute check and 24-hour full scan unless the
 
 If needed, enable problem notifications and add a generic webhook URL. The default sends an alert after three failed checks and sends a recovery message when synchronization works again.
 
-A working V1 setup is complete when Overview reports that automatic sync is working, Sync has an applied plan, and Settings shows successful checks.
+Initial setup is complete when Overview reports that automatic sync is working, Sync has an applied plan, and Settings shows successful checks.
 
 ## 8. Inspect activity
 

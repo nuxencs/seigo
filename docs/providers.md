@@ -20,7 +20,7 @@
 ## Emby
 
 - Use an administrator API key.
-- Emby uses the shared MediaBrowser protocol adapter and the same V1 state contract as Jellyfin.
+- Emby uses the shared MediaBrowser protocol adapter and the same state contract as Jellyfin.
 - Watch, unwatch, resume, duration, last-played time, and active-session protection are supported.
 
 ## Webhooks

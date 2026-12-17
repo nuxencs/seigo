@@ -73,9 +73,7 @@ builds, pass `VERSION` and `COMMIT` as shown in the
 context excludes Git metadata.
 
 The release jobs use the repository's `GITHUB_TOKEN` with release and package write
-permissions. No GoReleaser Pro license is needed. Create the GitHub repository and
-push the source before these workflows can run. A tagged release is also required
-before the documented prebuilt downloads exist.
+permissions. No GoReleaser Pro license is needed.
 
 Validate the release configuration and create local archives without publishing:
 

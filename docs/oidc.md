@@ -172,10 +172,10 @@ tailnet through an untagged, user-owned Tailscale device.
 4. Run a built Seigo binary on a fixed loopback origin with separate test data:
 
    ```sh
-   mkdir -p .scratch/oidc-test
+   mkdir -p /tmp/seigo-oidc-test
    SEIGO_ADDR=127.0.0.1:17346 \
-   SEIGO_DATABASE_URL=sqlite://./.scratch/oidc-test/seigo.db \
-   SEIGO_SECRET_KEY_FILE=./.scratch/oidc-test/seigo.key \
+   SEIGO_DATABASE_URL=sqlite:///tmp/seigo-oidc-test/seigo.db \
+   SEIGO_SECRET_KEY_FILE=/tmp/seigo-oidc-test/seigo.key \
    ./seigo
    ```
 
@@ -242,11 +242,11 @@ recovery and restart.
 
 For Docker, stop the main container and use a one-off container with the same
 image, volume, database variables, and login variables. For example, with the
-source-built image and default SQLite storage:
+release image and default SQLite storage:
 
 ```sh
 docker stop seigo
-docker run --rm -it -v seigo-data:/data seigo:local auth recover
+docker run --rm -it -v seigo-data:/data ghcr.io/nuxencs/seigo:latest auth recover
 docker start seigo
 ```
 

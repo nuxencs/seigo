@@ -14,7 +14,7 @@ Do not open a public issue for an unpatched vulnerability. Use GitHub private vu
 - Do not expose the SQLite file, key file, or PostgreSQL port through the web server.
 - Keep the media servers and `seigo` on authenticated network paths.
 
-Sessions are stored server-side. Provider and webhook credentials use AES-256-GCM with a local 32-byte key. Operator passwords use Argon2id. The application does not return stored provider tokens through its API.
+Sessions are stored server-side. Provider and webhook credentials use AES-256-GCM with a local 32-byte key. Administrator passwords use Argon2id. The application does not return stored provider tokens through its API.
 
 ## Supported versions
 
